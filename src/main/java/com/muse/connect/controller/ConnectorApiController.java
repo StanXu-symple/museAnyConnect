@@ -4,6 +4,7 @@ import com.muse.connect.aidoc.AiApiGroup;
 import com.muse.connect.aidoc.AiDocMeta;
 import com.muse.connect.aidoc.AiEndpoint;
 import com.muse.connect.aidoc.AiField;
+import com.muse.connect.config.RelayAuthFilter;
 import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.HttpConstants;
 import com.muse.connect.constant.RouteConstants;
@@ -14,9 +15,11 @@ import com.muse.connect.model.RelayResponse;
 import com.muse.connect.model.SystemStats;
 import com.muse.connect.repository.RelayActivityBuffer;
 import com.muse.connect.service.AdminAuthService;
+import com.muse.connect.service.ApiKeyService.AuthenticatedPrincipal;
 import com.muse.connect.service.ConnectorException;
 import com.muse.connect.service.ConnectorService;
 import com.muse.connect.service.TelegramRelayService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -99,8 +102,15 @@ public class ConnectorApiController {
 
     @AiEndpoint(AiDocMeta.EP_CONNECTOR_LIST)
     @GetMapping(RouteConstants.API_CONNECTORS)
-    public List<ConnectorProfile> list() {
-        return connectorService.listMasked();
+    public List<ConnectorProfile> list(HttpServletRequest request) {
+        List<ConnectorProfile> all = connectorService.listMasked();
+        if (request.getAttribute(RelayAuthFilter.REQUEST_API_KEY_ATTR) instanceof AuthenticatedPrincipal principal
+                && !principal.allowedProfileIds().isEmpty()) {
+            return all.stream()
+                    .filter(profile -> principal.allowedProfileIds().contains(profile.getId()))
+                    .toList();
+        }
+        return all;
     }
 
     @AiEndpoint(AiDocMeta.EP_CONNECTOR_GET)

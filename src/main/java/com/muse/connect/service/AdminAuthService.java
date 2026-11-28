@@ -5,6 +5,8 @@ import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.LogMessageConstants;
 import com.muse.connect.constant.RouteConstants;
 import com.muse.connect.constant.SecurityConstants;
+import com.muse.connect.security.IpFailureLockoutGuard;
+import com.muse.connect.security.IpFailureLockoutGuard.LockoutOutcome;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -40,7 +42,6 @@ public class AdminAuthService {
     private static final int MIN_PBKDF2_ITERATIONS = 10_000;
     private static final int SALT_BYTES = 16;
     private static final int KEY_BITS = 256;
-    private static final int MAX_TRACKED_IPS = 1024;
 
     private final SecureRandom secureRandom = new SecureRandom();
     private final AuthProperties properties;
@@ -51,10 +52,14 @@ public class AdminAuthService {
     private final byte[] passwordHash;
 
     private final ConcurrentHashMap<String, AdminSession> sessions = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, FailureState> failuresByIp = new ConcurrentHashMap<>();
+    private final IpFailureLockoutGuard loginFailureGuard;
 
     public AdminAuthService(AuthProperties properties) {
         this.properties = properties;
+        this.loginFailureGuard = new IpFailureLockoutGuard(
+                properties.getMaxFailedAttempts(),
+                Duration.ofMinutes(properties.getLockoutMinutes())
+        );
         this.adminUsername = StringUtils.hasText(properties.getUsername())
                 ? properties.getUsername().trim()
                 : SecurityConstants.DEFAULT_ADMIN_USERNAME;
@@ -106,16 +111,7 @@ public class AdminAuthService {
         if (!enabled || !StringUtils.hasText(clientIp)) {
             return 0;
         }
-        FailureState state = failuresByIp.get(clientIp);
-        if (state == null || state.lockedUntil == null) {
-            return 0;
-        }
-        Instant now = Instant.now();
-        if (now.isBefore(state.lockedUntil)) {
-            return Math.max(1, Duration.between(now, state.lockedUntil).getSeconds());
-        }
-        failuresByIp.remove(clientIp, state);
-        return 0;
+        return loginFailureGuard.getLockoutRemainingSeconds(clientIp);
     }
 
     public AuthResult authenticate(String username, String password, String clientIp) {
@@ -137,14 +133,15 @@ public class AdminAuthService {
         boolean passMatch = MessageDigest.isEqual(passwordHash, derived);
 
         if (userMatch && passMatch) {
-            failuresByIp.remove(ipKey);
+            loginFailureGuard.reset(ipKey);
             AdminSession session = createSession(adminUsername);
             return AuthResult.success(session);
         }
 
-        long newLockSeconds = recordFailure(ipKey);
-        if (newLockSeconds > 0) {
-            return AuthResult.locked(newLockSeconds);
+        LockoutOutcome outcome = loginFailureGuard.recordFailure(ipKey);
+        if (outcome.locked()) {
+            log.warn(LogMessageConstants.AUTH_IP_LOCKED_WARN, ipKey, outcome.attempts());
+            return AuthResult.locked(outcome.retryAfterSeconds());
         }
         return AuthResult.invalid();
     }
@@ -241,38 +238,6 @@ public class AdminAuthService {
         }
     }
 
-    private long recordFailure(String ipKey) {
-        Instant now = Instant.now();
-        Duration lockoutDuration = Duration.ofMinutes(properties.getLockoutMinutes());
-
-        if (failuresByIp.size() >= MAX_TRACKED_IPS && !failuresByIp.containsKey(ipKey)) {
-            failuresByIp.entrySet().removeIf(e -> e.getValue().isStale(now, lockoutDuration));
-            if (failuresByIp.size() >= MAX_TRACKED_IPS) {
-                failuresByIp.entrySet().stream()
-                        .min(Comparator.comparing(e -> e.getValue().lastAttempt))
-                        .ifPresent(oldest -> failuresByIp.remove(oldest.getKey(), oldest.getValue()));
-            }
-        }
-
-        FailureState updated = failuresByIp.compute(ipKey, (k, existing) -> {
-            if (existing == null || existing.isStale(now, lockoutDuration)) {
-                return createFailureState(1, now, lockoutDuration);
-            }
-            return createFailureState(existing.attempts + 1, now, lockoutDuration);
-        });
-
-        if (updated != null && updated.lockedUntil != null && now.isBefore(updated.lockedUntil)) {
-            log.warn(LogMessageConstants.AUTH_IP_LOCKED_WARN, ipKey, updated.attempts);
-            return Math.max(1, Duration.between(now, updated.lockedUntil).getSeconds());
-        }
-        return 0;
-    }
-
-    private FailureState createFailureState(int attempts, Instant now, Duration lockoutDuration) {
-        Instant lockedUntil = attempts >= properties.getMaxFailedAttempts() ? now.plus(lockoutDuration) : null;
-        return new FailureState(attempts, now, lockedUntil);
-    }
-
     private byte[] randomBytes(int length) {
         byte[] buf = new byte[length];
         secureRandom.nextBytes(buf);
@@ -327,25 +292,6 @@ public class AdminAuthService {
     }
 
     private record ParsedHash(int iterations, byte[] salt, byte[] hash) {}
-
-    private static final class FailureState {
-        final int attempts;
-        final Instant lastAttempt;
-        final Instant lockedUntil;
-
-        FailureState(int attempts, Instant lastAttempt, Instant lockedUntil) {
-            this.attempts = attempts;
-            this.lastAttempt = lastAttempt;
-            this.lockedUntil = lockedUntil;
-        }
-
-        boolean isStale(Instant now, Duration window) {
-            if (lockedUntil != null) {
-                return !now.isBefore(lockedUntil);
-            }
-            return now.isAfter(lastAttempt.plus(window));
-        }
-    }
 
     public record AdminSession(
             String id,

@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>API 密钥管理 - MuseAnyConnect</title>
+    <link rel="stylesheet" th:href="@{/css/app.css(v='20261128c')}">
+</head>
+<body>
+<header class="topbar">
+    <a class="brand" th:href="@{/}">
+        <span>MuseAnyConnect</span>
+        <span class="brand-tag">HTTP Relay</span>
+    </a>
+    <nav class="nav-links">
+        <a class="nav-link" th:href="@{/connectors/new(type='X')}">连接器</a>
+        <a class="nav-link" th:href="@{/}">控制台</a>
+        <a class="nav-link active" th:href="@{/api-keys}">API 密钥</a>
+        <a class="nav-link" th:href="@{/playground}">在线调试</a>
+        <a class="nav-link" th:href="@{/ai-docs}">AI 文档</a>
+        <span th:if="${authEnabled && currentUser != null}" class="nav-user mono" th:text="${currentUser}">admin</span>
+        <form th:if="${authEnabled}" class="inline-form" th:action="@{/logout}" method="post">
+            <input type="hidden" name="_csrf" th:value="${csrfToken}">
+            <button type="submit" class="btn btn-sm btn-topbar">退出</button>
+        </form>
+    </nav>
+</header>
+
+<main class="container dashboard-container">
+    <!-- 页面顶部总览 -->
+    <section class="dashboard-hero">
+        <div class="dashboard-hero-text">
+            <div class="dashboard-eyebrow">API ACCESS CONTROL &amp; KEY LIFECYCLE</div>
+            <h1 class="dashboard-title">API 密钥与风控管理</h1>
+            <p class="dashboard-subtitle">
+                签发最小权限中转密钥（支持 Scope、连接器绑定、IP 白名单、过期时间与平滑轮换）。数据库仅存加盐 SHA-256 摘要，连接器管理与明文导出接口仅限管理员会话访问。
+            </p>
+        </div>
+        <div class="dashboard-hero-actions">
+            <span class="status-pill">
+                <span class="status-dot"></span>
+                <span>活跃托管密钥：<strong th:text="${activeApiKeyCount}">0</strong> 把</span>
+            </span>
+        </div>
+    </section>
+
+    <div th:if="${message}" class="alert alert-success" th:text="${message}"></div>
+    <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
+
+    <!-- 新签发或轮换后的明文密钥一次性展示框 -->
+    <section th:if="${createdPlainKey != null}" class="card card-elevated secret-reveal-card">
+        <div class="card-header card-header-divided">
+            <div class="card-title-group">
+                <h2 class="card-title">新签发密钥明文（仅显示一次）</h2>
+                <span class="badge badge-ok" th:text="${createdKeyName}">Key Name</span>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" onclick="copyPlainKey(this)">一键复制密钥</button>
+        </div>
+        <p class="muted" style="margin-top: 0;">
+            服务端不会保存明文密钥。离开或刷新本页面后将无法再次查看，如丢失请直接执行“平滑轮换”或重新签发。
+        </p>
+        <input id="createdPlainKeyInput" type="text" class="form-control mono" th:value="${createdPlainKey}" readonly>
+    </section>
+
+    <div th:if="${bootstrapKeyEnabled}" class="alert alert-warn">
+        检测到已通过环境变量 <span class="mono">MUSE_RELAY_API_KEY</span> 启用了静态引导密钥（仅允许数据面中转/只读发现，已强制封禁连接器管理与明文导出接口）。建议尽快迁移到下方托管密钥并清空该环境变量。
+    </div>
+
+    <!-- 全局安全策略摘要 -->
+    <section class="stats-grid">
+        <div class="stat-card stat-card-blue">
+            <div class="stat-card-top">
+                <span class="stat-label">默认速率限制</span>
+            </div>
+            <div class="stat-value"><span th:text="${securityPolicy.rateLimitRpm}">120</span> <span class="stat-unit">次/分</span></div>
+            <div class="stat-sub">突发容量 <strong th:text="${securityPolicy.rateLimitBurst}">30</strong> · 内存令牌桶</div>
+        </div>
+        <div class="stat-card stat-card-amber">
+            <div class="stat-card-top">
+                <span class="stat-label">防爆破失败锁定</span>
+            </div>
+            <div class="stat-value"><span th:text="${securityPolicy.maxFailedAttempts}">10</span> <span class="stat-unit">次</span></div>
+            <div class="stat-sub">触发后锁定 <strong th:text="${securityPolicy.lockoutMinutes}">15</strong> 分钟（按来源 IP）</div>
+        </div>
+        <div class="stat-card stat-card-emerald">
+            <div class="stat-card-top">
+                <span class="stat-label">全局 IP 白名单</span>
+            </div>
+            <div class="stat-value" style="font-size: 1rem;" th:text="${#strings.isEmpty(securityPolicy.allowedCidrs) ? '未限制（按单密钥控制）' : securityPolicy.allowedCidrs}">未限制</div>
+            <div class="stat-sub">环境变量 <span class="mono">MUSE_API_ALLOWED_CIDRS</span></div>
+        </div>
+        <div class="stat-card stat-card-violet">
+            <div class="stat-card-top">
+                <span class="stat-label">平滑轮换默认宽限期</span>
+            </div>
+            <div class="stat-value"><span th:text="${securityPolicy.rotationGraceHours}">24</span> <span class="stat-unit">小时</span></div>
+            <div class="stat-sub">可信代理：<span class="mono" th:text="${#strings.isEmpty(securityPolicy.trustedProxies) ? '无（仅信直连 IP）' : securityPolicy.trustedProxies}">无</span></div>
+        </div>
+    </section>
+
+    <!-- 签发新 API 密钥表单 -->
+    <section class="card card-elevated">
+        <div class="card-header card-header-divided">
+            <div class="card-title-group">
+                <h2 class="card-title">签发新的 API 密钥</h2>
+                <span class="count-pill">仅数据面最小权限</span>
+            </div>
+        </div>
+
+        <form th:action="@{/api-keys/create}" method="post">
+            <input type="hidden" name="_csrf" th:value="${csrfToken}">
+
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="keyName">密钥名称（必填）</label>
+                    <input id="keyName" name="name" type="text" class="form-control" maxlength="64"
+                           placeholder="例如：Muse-Prod-Agent 或 X-Bot-Only" required>
+                </div>
+                <div class="form-group">
+                    <label for="keyTtlDays">有效期（天，0 表示永不过期）</label>
+                    <input id="keyTtlDays" name="ttlDays" type="number" class="form-control mono" min="0" max="3650"
+                           th:value="${securityPolicy.defaultKeyTtlDays}">
+                </div>
+                <div class="form-group">
+                    <label for="keyRateLimit">单密钥速率限制（次/分，0 使用全局默认）</label>
+                    <input id="keyRateLimit" name="rateLimitRpm" type="number" class="form-control mono" min="0" max="100000" value="0">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label>允许的权限范围（Scope，至少选择一项）</label>
+                <div class="checkbox-grid">
+                    <label th:each="scope : ${apiKeyScopes}" class="checkbox-chip">
+                        <input type="checkbox" name="scopes" th:value="${scope.code}" checked>
+                        <span class="mono" th:text="${scope.code}">relay:x</span>
+                        <span class="muted" th:text="${scope.label}">X 中转调用</span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="form-group" th:if="${!#lists.isEmpty(connectors)}">
+                <label>限定可访问的连接器 Profile（全部不勾选则允许访问对应 Scope 下的全部连接器）</label>
+                <div class="checkbox-grid">
+                    <label th:each="c : ${connectors}" class="checkbox-chip">
+                        <input type="checkbox" name="allowedProfileIds" th:value="${c.id}">
+                        <span class="badge" th:classappend="'badge-' + ${c.type.name()}" th:text="${c.type.name()}">X</span>
+                        <span th:text="${c.name}">name</span>
+                        <span class="mono muted" th:text="${c.id}">id</span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="keyAllowedCidrs">单密钥来源 IP / CIDR 白名单（可选，逗号分隔，支持 IPv4 / IPv6）</label>
+                <input id="keyAllowedCidrs" name="allowedCidrs" type="text" class="form-control mono"
+                       placeholder="例如：127.0.0.1/32, 100.64.0.0/10, 192.168.1.0/24（留空表示不额外限制）">
+            </div>
+
+            <div class="btn-group">
+                <button type="submit" class="btn btn-primary">签发 API 密钥</button>
+            </div>
+        </form>
+    </section>
+
+    <!-- 已签发 API 密钥列表 -->
+    <section class="card card-elevated">
+        <div class="card-header card-header-divided">
+            <div class="card-title-group">
+                <h2 class="card-title">已签发的托管 API 密钥</h2>
+                <span class="count-pill" th:text="${#lists.size(apiKeys)} + ' 把'">0 把</span>
+            </div>
+            <span class="muted">最近使用时间驻留 JVM 内存，重启后重置 · 不写入 SQLite</span>
+        </div>
+
+        <div th:if="${#lists.isEmpty(apiKeys)}" class="empty-state empty-state-compact">
+            <div class="empty-state-title">暂无托管 API 密钥</div>
+            <p class="empty-state-desc">使用上方表单签发第一把最小权限密钥，并在请求头 <span class="mono">X-Muse-Key</span> 中携带调用 <span class="mono">/api/relay/**</span>。</p>
+        </div>
+
+        <div th:if="${!#lists.isEmpty(apiKeys)}" class="table-wrap table-framed">
+            <table>
+                <thead>
+                <tr>
+                    <th>名称 / 前缀</th>
+                    <th>权限范围 (Scopes)</th>
+                    <th>连接器与 IP 限制</th>
+                    <th>限流与生命周期</th>
+                    <th>状态</th>
+                    <th>操作</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="k : ${apiKeys}">
+                    <td>
+                        <div class="cell-primary" th:text="${k.name}">Key Name</div>
+                        <div class="mono muted" th:text="${k.keyPrefix + '...'}">mk_xxx...</div>
+                        <div th:if="${k.rotatedFromId != null}" class="muted" style="font-size: 0.76rem;">
+                            轮换自 <span class="mono" th:text="${k.rotatedFromId}">old</span>
+                        </div>
+                    </td>
+                    <td>
+                        <div class="scope-badges">
+                            <span th:each="sc : ${k.scopes}" class="endpoint-chip mono" th:text="${sc.code}">relay:x</span>
+                        </div>
+                    </td>
+                    <td>
+                        <div style="font-size: 0.82rem;">
+                            <strong>连接器：</strong><span class="mono muted" th:text="${k.allowedProfilesSummary()}">全部连接器</span>
+                        </div>
+                        <div style="font-size: 0.82rem;">
+                            <strong>IP：</strong><span class="mono muted" th:text="${k.allowedCidrsSummary()}">不限来源 IP</span>
+                        </div>
+                    </td>
+                    <td style="font-size: 0.82rem;">
+                        <div>
+                            <strong>限流：</strong>
+                            <span class="mono" th:text="${k.rateLimitRpm > 0 ? (k.rateLimitRpm + ' 次/分') : ('全局默认 (' + securityPolicy.rateLimitRpm + ' 次/分)')}">全局默认</span>
+                        </div>
+                        <div><strong>过期：</strong><span class="mono muted" th:text="${k.formattedExpiresAt()}">永不过期</span></div>
+                        <div><strong>最近使用：</strong><span class="mono muted" th:text="${k.formattedLastUsedAt()}">尚未使用</span></div>
+                    </td>
+                    <td>
+                        <span th:if="${k.revoked}" class="badge badge-err badge-dot">已吊销</span>
+                        <span th:if="${!k.revoked && k.expiredNow}" class="badge badge-off badge-dot">已过期</span>
+                        <span th:if="${k.activeNow}" class="badge badge-ok badge-dot">生效中</span>
+                    </td>
+                    <td>
+                        <div class="btn-group action-group">
+                            <form th:if="${!k.revoked}" class="inline-form" th:action="@{/api-keys/{id}/rotate(id=${k.id})}" method="post"
+                                  onsubmit="return confirm('确认平滑轮换该密钥？将签发一把继承相同权限的新密钥，旧密钥会在宽限期后自动失效。');">
+                                <input type="hidden" name="_csrf" th:value="${csrfToken}">
+                                <button type="submit" class="btn btn-sm btn-ghost">轮换</button>
+                            </form>
+                            <form th:if="${!k.revoked}" class="inline-form" th:action="@{/api-keys/{id}/revoke(id=${k.id})}" method="post"
+                                  onsubmit="return confirm('确认立即吊销该 API 密钥？吊销后使用该密钥的请求会立即被拒绝。');">
+                                <input type="hidden" name="_csrf" th:value="${csrfToken}">
+                                <button type="submit" class="btn btn-sm btn-ghost">吊销</button>
+                            </form>
+                            <form class="inline-form" th:action="@{/api-keys/{id}/delete(id=${k.id})}" method="post"
+                                  onsubmit="return confirm('确认永久删除该 API 密钥记录？');">
+                                <input type="hidden" name="_csrf" th:value="${csrfToken}">
+                                <button type="submit" class="btn btn-danger btn-sm">删除</button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+</main>
+
+<script>
+// 复制一次性展示的 API 密钥明文
+async function copyPlainKey(btn) {
+    const input = document.getElementById('createdPlainKeyInput');
+    if (!input) return;
+    const orig = btn.textContent;
+    try {
+        await navigator.clipboard.writeText(input.value);
+        btn.textContent = '已复制 ✓';
+    } catch {
+        input.select();
+        document.execCommand('copy');
+        btn.textContent = '已复制 ✓';
+    }
+    setTimeout(() => { btn.textContent = orig; }, 1600);
+}
+</script>
+</body>
+</html>

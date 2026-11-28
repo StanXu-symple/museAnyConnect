@@ -3,12 +3,14 @@ package com.muse.connect.controller;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.muse.connect.aidoc.AiDocService;
-import com.muse.connect.config.AppProperties;
+import com.muse.connect.config.ApiSecurityProperties;
 import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.HttpConstants;
 import com.muse.connect.constant.RouteConstants;
 import com.muse.connect.constant.SecurityConstants;
 import com.muse.connect.constant.WebViewConstants;
+import com.muse.connect.model.ApiKeyRecord;
+import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.model.AuthMode;
 import com.muse.connect.model.ConnectorConfig;
 import com.muse.connect.model.ConnectorProfile;
@@ -16,6 +18,10 @@ import com.muse.connect.model.ConnectorType;
 import com.muse.connect.model.RelayResponse;
 import com.muse.connect.repository.RelayActivityBuffer;
 import com.muse.connect.service.AdminAuthService;
+import com.muse.connect.service.ApiKeyService;
+import com.muse.connect.service.ApiKeyService.CreateApiKeyRequest;
+import com.muse.connect.service.ApiKeyService.IssuedApiKey;
+import com.muse.connect.service.ApiKeyService.RotatedApiKey;
 import com.muse.connect.service.ConnectorException;
 import com.muse.connect.service.ConnectorService;
 import org.springframework.http.HttpHeaders;
@@ -35,29 +41,36 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.util.List;
 
+/**
+ * Thymeleaf 管理控制台控制器。
+ * 负责连接器管理、API 密钥生命周期管理、在线调试台与 AI 文档预览。
+ */
 @Controller
 public class WebConsoleController {
 
     private final ConnectorService connectorService;
     private final RelayActivityBuffer activityBuffer;
     private final ObjectMapper objectMapper;
-    private final AppProperties appProperties;
     private final AdminAuthService adminAuthService;
+    private final ApiKeyService apiKeyService;
+    private final ApiSecurityProperties securityProperties;
     private final AiDocService aiDocService;
 
     public WebConsoleController(
             ConnectorService connectorService,
             RelayActivityBuffer activityBuffer,
             ObjectMapper objectMapper,
-            AppProperties appProperties,
             AdminAuthService adminAuthService,
+            ApiKeyService apiKeyService,
+            ApiSecurityProperties securityProperties,
             AiDocService aiDocService
     ) {
         this.connectorService = connectorService;
         this.activityBuffer = activityBuffer;
         this.objectMapper = objectMapper;
-        this.appProperties = appProperties;
         this.adminAuthService = adminAuthService;
+        this.apiKeyService = apiKeyService;
+        this.securityProperties = securityProperties;
         this.aiDocService = aiDocService;
     }
 
@@ -66,8 +79,96 @@ public class WebConsoleController {
         model.addAttribute(WebViewConstants.ATTR_STATS, connectorService.getStats());
         model.addAttribute(WebViewConstants.ATTR_CONNECTORS, connectorService.listMasked());
         model.addAttribute(WebViewConstants.ATTR_ACTIVITIES, activityBuffer.recent(25));
-        model.addAttribute(WebViewConstants.ATTR_API_KEY_ENABLED, StringUtils.hasText(appProperties.getApiKey()));
+        model.addAttribute(WebViewConstants.ATTR_API_KEY_ENABLED, apiKeyService.hasAnyActiveKey());
+        model.addAttribute(WebViewConstants.ATTR_ACTIVE_API_KEY_COUNT, apiKeyService.countActiveKeys());
+        model.addAttribute(WebViewConstants.ATTR_BOOTSTRAP_KEY_ENABLED, apiKeyService.isBootstrapKeyEnabled());
         return RouteConstants.VIEW_DASHBOARD;
+    }
+
+    @GetMapping(RouteConstants.WEB_API_KEYS)
+    public String apiKeys(Model model) {
+        model.addAttribute(WebViewConstants.ATTR_API_KEYS, apiKeyService.listKeys());
+        model.addAttribute(WebViewConstants.ATTR_API_KEY_SCOPES, ApiKeyScope.values());
+        model.addAttribute(WebViewConstants.ATTR_CONNECTORS, connectorService.listMasked());
+        model.addAttribute(WebViewConstants.ATTR_SECURITY_POLICY, securityProperties);
+        model.addAttribute(WebViewConstants.ATTR_BOOTSTRAP_KEY_ENABLED, apiKeyService.isBootstrapKeyEnabled());
+        model.addAttribute(WebViewConstants.ATTR_ACTIVE_API_KEY_COUNT, apiKeyService.countActiveKeys());
+        return RouteConstants.VIEW_API_KEYS;
+    }
+
+    @PostMapping(RouteConstants.WEB_API_KEYS_CREATE)
+    public String createApiKey(
+            @RequestParam(defaultValue = RouteConstants.EMPTY) String name,
+            @RequestParam(required = false) List<String> scopes,
+            @RequestParam(required = false) List<String> allowedProfileIds,
+            @RequestParam(defaultValue = RouteConstants.EMPTY) String allowedCidrs,
+            @RequestParam(required = false) Integer rateLimitRpm,
+            @RequestParam(required = false) Integer ttlDays,
+            RedirectAttributes ra
+    ) {
+        try {
+            IssuedApiKey issued = apiKeyService.createKey(new CreateApiKeyRequest(
+                    name, scopes, allowedProfileIds, allowedCidrs, rateLimitRpm, ttlDays
+            ));
+            ra.addFlashAttribute(WebViewConstants.ATTR_CREATED_PLAIN_KEY, issued.plainKey());
+            ra.addFlashAttribute(WebViewConstants.ATTR_CREATED_KEY_NAME, issued.record().getName());
+            ra.addFlashAttribute(
+                    WebViewConstants.ATTR_MESSAGE,
+                    WebViewConstants.MSG_API_KEY_CREATED_FMT.formatted(
+                            issued.record().getName(), issued.record().getKeyPrefix()
+                    )
+            );
+        } catch (ConnectorException ex) {
+            ra.addFlashAttribute(WebViewConstants.ATTR_ERROR, ex.getMessage());
+        }
+        return RouteConstants.REDIRECT_API_KEYS;
+    }
+
+    @PostMapping(RouteConstants.WEB_API_KEYS_ROTATE)
+    public String rotateApiKey(
+            @PathVariable String id,
+            @RequestParam(required = false) Integer graceHours,
+            RedirectAttributes ra
+    ) {
+        try {
+            RotatedApiKey rotated = apiKeyService.rotateKey(id, graceHours);
+            ra.addFlashAttribute(WebViewConstants.ATTR_CREATED_PLAIN_KEY, rotated.plainKey());
+            ra.addFlashAttribute(WebViewConstants.ATTR_CREATED_KEY_NAME, rotated.newRecord().getName());
+            String msg = rotated.graceHours() > 0
+                    ? WebViewConstants.MSG_API_KEY_ROTATED_FMT.formatted(
+                            rotated.newRecord().getName(), rotated.newRecord().getKeyPrefix(), rotated.graceHours())
+                    : WebViewConstants.MSG_API_KEY_ROTATED_IMMEDIATE_FMT.formatted(
+                            rotated.newRecord().getName(), rotated.newRecord().getKeyPrefix());
+            ra.addFlashAttribute(WebViewConstants.ATTR_MESSAGE, msg);
+        } catch (ConnectorException ex) {
+            ra.addFlashAttribute(WebViewConstants.ATTR_ERROR, ex.getMessage());
+        }
+        return RouteConstants.REDIRECT_API_KEYS;
+    }
+
+    @PostMapping(RouteConstants.WEB_API_KEYS_REVOKE)
+    public String revokeApiKey(@PathVariable String id, RedirectAttributes ra) {
+        try {
+            ApiKeyRecord revoked = apiKeyService.revokeKey(id);
+            ra.addFlashAttribute(
+                    WebViewConstants.ATTR_MESSAGE,
+                    WebViewConstants.MSG_API_KEY_REVOKED_FMT.formatted(revoked.getName(), revoked.getKeyPrefix())
+            );
+        } catch (ConnectorException ex) {
+            ra.addFlashAttribute(WebViewConstants.ATTR_ERROR, ex.getMessage());
+        }
+        return RouteConstants.REDIRECT_API_KEYS;
+    }
+
+    @PostMapping(RouteConstants.WEB_API_KEYS_DELETE)
+    public String deleteApiKey(@PathVariable String id, RedirectAttributes ra) {
+        try {
+            apiKeyService.deleteKey(id);
+            ra.addFlashAttribute(WebViewConstants.ATTR_MESSAGE, WebViewConstants.MSG_API_KEY_DELETED_FMT.formatted(id));
+        } catch (ConnectorException ex) {
+            ra.addFlashAttribute(WebViewConstants.ATTR_ERROR, ex.getMessage());
+        }
+        return RouteConstants.REDIRECT_API_KEYS;
     }
 
     @GetMapping(RouteConstants.WEB_CONNECTORS_NEW)
@@ -200,7 +301,7 @@ public class WebConsoleController {
         List<ConnectorProfile> connectors = connectorService.listMasked();
         model.addAttribute(WebViewConstants.ATTR_CONNECTORS, connectors);
         model.addAttribute(WebViewConstants.ATTR_SELECTED_PROFILE_ID, profileId);
-        model.addAttribute(WebViewConstants.ATTR_API_KEY_ENABLED, StringUtils.hasText(appProperties.getApiKey()));
+        model.addAttribute(WebViewConstants.ATTR_API_KEY_ENABLED, apiKeyService.hasAnyActiveKey());
         return RouteConstants.VIEW_PLAYGROUND;
     }
 

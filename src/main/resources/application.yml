@@ -1,6 +1,7 @@
 server:
   port: ${SERVER_PORT:8080}
-  forward-headers-strategy: framework
+  # 禁止无条件信任 X-Forwarded-* 请求头；仅当直连对端命中 muse.security.trusted-proxies 时才采信转发头
+  forward-headers-strategy: none
   servlet:
     session:
       tracking-modes: cookie
@@ -42,11 +43,29 @@ muse:
     sqlite-dir: ${MUSE_SQLITE_DIR:${muse.data.dir}/sqlite}
     log-dir: ${MUSE_LOG_DIR:${muse.data.dir}/logs}
   relay:
-    api-key: ${MUSE_RELAY_API_KEY:123456789}
+    # 可选的环境变量引导 API Key（留空表示禁用静态回退密钥，推荐在控制台 /api-keys 签发托管密钥）
+    api-key: ${MUSE_RELAY_API_KEY:}
     default-timeout-ms: ${MUSE_DEFAULT_TIMEOUT_MS:15000}
     activity-buffer-size: ${MUSE_ACTIVITY_BUFFER_SIZE:100}
     telegram-bridge-url: ${MUSE_TELEGRAM_BRIDGE_URL:http://127.0.0.1:8081}
     telegram-bridge-token: ${MUSE_TELEGRAM_BRIDGE_TOKEN:}
+  security:
+    # 全局 API 允许来源 IP/CIDR 白名单（逗号分隔，留空表示不限）
+    allowed-cidrs: ${MUSE_API_ALLOWED_CIDRS:}
+    # 受信任的反向代理 IP/CIDR 列表（仅命中时才解析 X-Forwarded-For / X-Forwarded-Proto）
+    trusted-proxies: ${MUSE_TRUSTED_PROXIES:}
+    # API 密钥默认每分钟最大请求数（RPM）
+    rate-limit-rpm: ${MUSE_API_RATE_LIMIT_RPM:120}
+    # API 密钥默认令牌桶突发容量
+    rate-limit-burst: ${MUSE_API_RATE_LIMIT_BURST:30}
+    # 单个 IP 连续提交无效 API Key 触发锁定的阈值
+    max-failed-attempts: ${MUSE_API_MAX_FAILED_ATTEMPTS:10}
+    # API 防爆破锁定冷却时间（分钟）
+    lockout-minutes: ${MUSE_API_LOCKOUT_MINUTES:15}
+    # 控制台新建 API Key 的默认有效期天数（0 表示不过期）
+    default-key-ttl-days: ${MUSE_API_DEFAULT_KEY_TTL_DAYS:90}
+    # 平滑轮换 API Key 时旧密钥自动保留的宽限小时数（0 表示立即吊销旧密钥）
+    rotation-grace-hours: ${MUSE_API_ROTATION_GRACE_HOURS:24}
   auth:
     username: ${MUSE_ADMIN_USERNAME:admin}
     password: ${MUSE_ADMIN_PASSWORD:123456}

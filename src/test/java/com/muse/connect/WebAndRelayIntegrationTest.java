@@ -1,13 +1,16 @@
 package com.muse.connect;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.muse.connect.config.AppProperties;
 import com.muse.connect.config.AuthProperties;
 import com.muse.connect.config.RelayAuthFilter;
+import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.model.AuthMode;
 import com.muse.connect.model.ConnectorConfig;
 import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
+import com.muse.connect.service.ApiKeyService;
+import com.muse.connect.service.ApiKeyService.CreateApiKeyRequest;
+import com.muse.connect.service.ApiKeyService.IssuedApiKey;
 import com.sun.net.httpserver.HttpServer;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterAll;
@@ -25,6 +28,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -56,6 +60,9 @@ class WebAndRelayIntegrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private ApiKeyService apiKeyService;
 
     @BeforeAll
     static void startMockUpstream() throws IOException {
@@ -124,71 +131,13 @@ class WebAndRelayIntegrationTest {
 
     @Test
     void relaysXAndTelegramRequestsAndRendersThymeleafPages() throws Exception {
-        // 0. 未设置环境变量时，默认回退凭据仍保护 API 与 Web 控制台
+        // 0. 未设置环境变量时，弱默认密钥 123456789 已被彻底禁用；API 与控制台均受保护
         mockMvc.perform(get("/api/stats")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/stats").header(RelayAuthFilter.HEADER_NAME, "123456789"))
+                .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/")).andExpect(status().is3xxRedirection()).andExpect(redirectedUrl("/login"));
 
-        // 1. 使用默认回退 X-Muse-Key（123456789）创建 X OAuth 1.0a 连接器配置
-        ConnectorProfile xProfile = new ConnectorProfile();
-        xProfile.setId("x-mock");
-        xProfile.setName("Mock X");
-        xProfile.setType(ConnectorType.X);
-        xProfile.setAuthMode(AuthMode.OAUTH1A);
-        ConnectorConfig xCfg = new ConnectorConfig();
-        xCfg.setApiBaseUrl(mockBaseUrl);
-        xCfg.setApiKey("ck");
-        xCfg.setApiSecret("cs");
-        xCfg.setAccessToken("at");
-        xCfg.setAccessTokenSecret("ats");
-        xProfile.setConfig(xCfg);
-
-        mockMvc.perform(post("/api/connectors")
-                        .header(RelayAuthFilter.HEADER_NAME, AppProperties.DEFAULT_API_KEY)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(xProfile)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.config.apiSecret").value("****"));
-
-        // 2. 中转转发 X 发推请求
-        mockMvc.perform(post("/api/relay/x/x-mock/tweet")
-                        .header(RelayAuthFilter.HEADER_NAME, AppProperties.DEFAULT_API_KEY)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"text\":\"Hello Muse!\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.statusCode").value(201))
-                .andExpect(jsonPath("$.data.data.id").value("12345"));
-
-        assertThat(lastAuthHeader.get()).startsWith("OAuth ");
-
-        // 3. 创建 Telegram 连接器配置
-        ConnectorProfile tgProfile = new ConnectorProfile();
-        tgProfile.setId("tg-mock");
-        tgProfile.setName("Mock TG");
-        tgProfile.setType(ConnectorType.TELEGRAM);
-        tgProfile.setAuthMode(AuthMode.BOT_TOKEN);
-        ConnectorConfig tgCfg = new ConnectorConfig();
-        tgCfg.setApiBaseUrl(mockBaseUrl);
-        tgCfg.setBotToken("123:test");
-        tgCfg.setDefaultChatId("9999");
-        tgProfile.setConfig(tgCfg);
-
-        mockMvc.perform(post("/api/connectors")
-                        .header(RelayAuthFilter.HEADER_NAME, AppProperties.DEFAULT_API_KEY)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(tgProfile)))
-                .andExpect(status().isOk());
-
-        // 4. 使用默认 defaultChatId 中转转发 Telegram sendMessage 请求
-        mockMvc.perform(post("/api/relay/telegram/tg-mock/send")
-                        .header(RelayAuthFilter.HEADER_NAME, AppProperties.DEFAULT_API_KEY)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"text\":\"Ping from Muse\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.data.result.message_id").value(77));
-
-        // 5. 使用默认回退管理员凭据（admin / 123456）登录并渲染 Thymeleaf 页面
+        // 1. 管理员登录获取会话与 CSRF 令牌，用于管理面接口（创建/删除连接器）
         MvcResult loginResult = mockMvc.perform(post("/login")
                         .param("username", "admin")
                         .param("password", AuthProperties.DEFAULT_PASSWORD))
@@ -201,109 +150,196 @@ class WebAndRelayIntegrationTest {
                 RelayAuthFilter.SESSION_COOKIE_NAME,
                 extractCookieValue(setCookie, RelayAuthFilter.SESSION_COOKIE_NAME)
         );
-
-        MvcResult homeResult = mockMvc.perform(get("/").cookie(sessionCookie))
+        MvcResult initHome = mockMvc.perform(get("/").cookie(sessionCookie))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("MuseAnyConnect")))
-                .andExpect(content().string(containsString("Mock X")))
-                .andExpect(content().string(containsString("Mock TG")))
-                .andExpect(content().string(containsString("<a class=\"nav-link\" href=\"/connectors/new?type=X\">连接器</a>")))
                 .andReturn();
-        String homeHtml = homeResult.getResponse().getContentAsString();
-        assertThat(homeHtml)
-                .doesNotContain("+ Telegram")
-                .doesNotContain("+ SSH 服务器");
-        assertThat(homeHtml.indexOf(">连接器</a>")).isLessThan(homeHtml.indexOf(">控制台</a>"));
-        String csrfToken = extractCsrfToken(homeHtml);
+        String csrfToken = extractCsrfToken(initHome.getResponse().getContentAsString());
 
-        MvcResult newXResult = mockMvc.perform(get("/connectors/new").param("type", "X").cookie(sessionCookie))
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("<a class=\"nav-link active\" href=\"/connectors/new?type=X\">连接器</a>")))
-                .andExpect(content().string(containsString("如何拿到 X 的 Bearer Token / OAuth 2.0 Token")))
-                .andExpect(content().string(containsString("如何拿到 X 的 OAuth 1.0a 四个密钥")))
-                .andExpect(content().string(containsString("普通用户如何从浏览器获取 X 的 auth_token 和 ct0")))
-                .andReturn();
-        assertThat(newXResult.getResponse().getContentAsString())
-                .contains("<details class=\"guide-box\">")
-                .doesNotContain("open=\"open\"");
+        // 签发一把托管数据面 API Key 用于调用 /api/relay/** 与测试连通性
+        IssuedApiKey issuedKey = apiKeyService.createKey(new CreateApiKeyRequest(
+                "Integration Relay Key",
+                List.of(
+                        ApiKeyScope.RELAY_X.getCode(),
+                        ApiKeyScope.RELAY_TELEGRAM.getCode(),
+                        ApiKeyScope.CONNECTORS_READ.getCode()
+                ),
+                List.of(),
+                "",
+                0,
+                7
+        ));
+        String relayApiKey = issuedKey.plainKey();
 
-        mockMvc.perform(get("/connectors/new").param("type", "SSH").cookie(sessionCookie))
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("SSH 远程服务器配置")))
-                .andExpect(content().string(containsString("如何生成并配置 SSH 私钥")));
+        try {
+            // 2. 通过管理员会话 + CSRF 创建 X OAuth 1.0a 连接器配置
+            ConnectorProfile xProfile = new ConnectorProfile();
+            xProfile.setId("x-mock");
+            xProfile.setName("Mock X");
+            xProfile.setType(ConnectorType.X);
+            xProfile.setAuthMode(AuthMode.OAUTH1A);
+            ConnectorConfig xCfg = new ConnectorConfig();
+            xCfg.setApiBaseUrl(mockBaseUrl);
+            xCfg.setApiKey("ck");
+            xCfg.setApiSecret("cs");
+            xCfg.setAccessToken("at");
+            xCfg.setAccessTokenSecret("ats");
+            xProfile.setConfig(xCfg);
 
-        mockMvc.perform(get("/playground").param("profileId", "x-mock").cookie(sessionCookie))
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("<a class=\"nav-link\" href=\"/connectors/new?type=X\">连接器</a>")))
-                .andExpect(content().string(containsString("Muse HTTP Relay Playground")));
+            mockMvc.perform(post("/api/connectors")
+                            .cookie(sessionCookie)
+                            .header(RelayAuthFilter.CSRF_HEADER_NAME, csrfToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(xProfile)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.config.apiSecret").value("****"));
 
-        // 6. 通过 Thymeleaf 表单 POST 保存连接器
-        mockMvc.perform(post("/connectors/save")
-                        .cookie(sessionCookie)
-                        .param("_csrf", csrfToken)
-                        .param("id", "ssh-ui-test")
-                        .param("name", "UI SSH")
-                        .param("type", "SSH")
-                        .param("authMode", "PASSWORD")
-                        .param("enabled", "true")
-                        .param("config.host", "10.0.0.5")
-                        .param("config.port", "22")
-                        .param("config.username", "ops")
-                        .param("config.password", "pw123"))
-                .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("/"));
+            // 3. 使用托管 API Key 中转转发 X 发推请求
+            mockMvc.perform(post("/api/relay/x/x-mock/tweet")
+                            .header(RelayAuthFilter.HEADER_NAME, relayApiKey)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"text\":\"Hello Muse!\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.success").value(true))
+                    .andExpect(jsonPath("$.statusCode").value(201))
+                    .andExpect(jsonPath("$.data.data.id").value("12345"));
 
-        // 7. 验证 X COOKIE_AUTH（auth_token + ct0）配置创建、连通性测试、发推及按用户名查询
-        ConnectorProfile cookieProfile = new ConnectorProfile();
-        cookieProfile.setId("x-cookie-mock");
-        cookieProfile.setName("Cookie X");
-        cookieProfile.setType(ConnectorType.X);
-        cookieProfile.setAuthMode(AuthMode.COOKIE_AUTH);
-        ConnectorConfig cookieCfg = new ConnectorConfig();
-        cookieCfg.setApiBaseUrl(mockBaseUrl);
-        cookieCfg.setAuthToken("my-auth-token");
-        cookieCfg.setCt0("my-ct0-value");
-        cookieCfg.setGraphqlQueryIds("CreateTweet=customCreateId,UserByScreenName=customUserId");
-        cookieProfile.setConfig(cookieCfg);
+            assertThat(lastAuthHeader.get()).startsWith("OAuth ");
 
-        mockMvc.perform(post("/api/connectors")
-                        .header(RelayAuthFilter.HEADER_NAME, AppProperties.DEFAULT_API_KEY)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(cookieProfile)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.config.authToken").value("****"))
-                .andExpect(jsonPath("$.config.ct0").value("****"));
+            // 4. 创建 Telegram 连接器配置
+            ConnectorProfile tgProfile = new ConnectorProfile();
+            tgProfile.setId("tg-mock");
+            tgProfile.setName("Mock TG");
+            tgProfile.setType(ConnectorType.TELEGRAM);
+            tgProfile.setAuthMode(AuthMode.BOT_TOKEN);
+            ConnectorConfig tgCfg = new ConnectorConfig();
+            tgCfg.setApiBaseUrl(mockBaseUrl);
+            tgCfg.setBotToken("123:test");
+            tgCfg.setDefaultChatId("9999");
+            tgProfile.setConfig(tgCfg);
 
-        mockMvc.perform(post("/api/connectors/x-cookie-mock/test")
-                        .header(RelayAuthFilter.HEADER_NAME, AppProperties.DEFAULT_API_KEY))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.data.screen_name").value("normal_user"));
+            mockMvc.perform(post("/api/connectors")
+                            .cookie(sessionCookie)
+                            .header(RelayAuthFilter.CSRF_HEADER_NAME, csrfToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(tgProfile)))
+                    .andExpect(status().isOk());
 
-        assertThat(lastCookieHeader.get()).isEqualTo("auth_token=my-auth-token; ct0=my-ct0-value");
-        assertThat(lastCsrfHeader.get()).isEqualTo("my-ct0-value");
-        assertThat(lastAuthTypeHeader.get()).isEqualTo("OAuth2Session");
-        assertThat(lastAuthHeader.get()).startsWith("Bearer ");
+            // 5. 使用托管 API Key 中转转发 Telegram sendMessage 请求
+            mockMvc.perform(post("/api/relay/telegram/tg-mock/send")
+                            .header(RelayAuthFilter.HEADER_NAME, relayApiKey)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"text\":\"Ping from Muse\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.success").value(true))
+                    .andExpect(jsonPath("$.data.result.message_id").value(77));
 
-        mockMvc.perform(post("/api/relay/x/x-cookie-mock/tweet")
-                        .header(RelayAuthFilter.HEADER_NAME, AppProperties.DEFAULT_API_KEY)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"text\":\"Cookie tweet\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.data.data.create_tweet.tweet_results.result.rest_id").value("98765"));
+            // 6. 渲染 Thymeleaf 控制台与表单页
+            MvcResult homeResult = mockMvc.perform(get("/").cookie(sessionCookie))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("MuseAnyConnect")))
+                    .andExpect(content().string(containsString("Mock X")))
+                    .andExpect(content().string(containsString("Mock TG")))
+                    .andExpect(content().string(containsString("<a class=\"nav-link\" href=\"/connectors/new?type=X\">连接器</a>")))
+                    .andExpect(content().string(containsString("<a class=\"nav-link\" href=\"/api-keys\">API 密钥</a>")))
+                    .andReturn();
+            String homeHtml = homeResult.getResponse().getContentAsString();
+            assertThat(homeHtml)
+                    .doesNotContain("+ Telegram")
+                    .doesNotContain("+ SSH 服务器");
+            assertThat(homeHtml.indexOf(">连接器</a>")).isLessThan(homeHtml.indexOf(">控制台</a>"));
 
-        mockMvc.perform(get("/api/relay/x/x-cookie-mock/users/by/username/jack")
-                        .header(RelayAuthFilter.HEADER_NAME, AppProperties.DEFAULT_API_KEY))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.data.data.user.result.legacy.screen_name").value("jack"));
+            MvcResult newXResult = mockMvc.perform(get("/connectors/new").param("type", "X").cookie(sessionCookie))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("<a class=\"nav-link active\" href=\"/connectors/new?type=X\">连接器</a>")))
+                    .andExpect(content().string(containsString("如何拿到 X 的 Bearer Token / OAuth 2.0 Token")))
+                    .andExpect(content().string(containsString("如何拿到 X 的 OAuth 1.0a 四个密钥")))
+                    .andExpect(content().string(containsString("普通用户如何从浏览器获取 X 的 auth_token 和 ct0")))
+                    .andReturn();
+            assertThat(newXResult.getResponse().getContentAsString())
+                    .contains("<details class=\"guide-box\">")
+                    .doesNotContain("open=\"open\"");
 
-        // 清理测试数据
-        mockMvc.perform(delete("/api/connectors/x-mock").header(RelayAuthFilter.HEADER_NAME, AppProperties.DEFAULT_API_KEY)).andExpect(status().isOk());
-        mockMvc.perform(delete("/api/connectors/tg-mock").header(RelayAuthFilter.HEADER_NAME, AppProperties.DEFAULT_API_KEY)).andExpect(status().isOk());
-        mockMvc.perform(delete("/api/connectors/ssh-ui-test").header(RelayAuthFilter.HEADER_NAME, AppProperties.DEFAULT_API_KEY)).andExpect(status().isOk());
-        mockMvc.perform(delete("/api/connectors/x-cookie-mock").header(RelayAuthFilter.HEADER_NAME, AppProperties.DEFAULT_API_KEY)).andExpect(status().isOk());
+            mockMvc.perform(get("/connectors/new").param("type", "SSH").cookie(sessionCookie))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("SSH 远程服务器配置")))
+                    .andExpect(content().string(containsString("如何生成并配置 SSH 私钥")));
+
+            mockMvc.perform(get("/playground").param("profileId", "x-mock").cookie(sessionCookie))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("<a class=\"nav-link\" href=\"/connectors/new?type=X\">连接器</a>")))
+                    .andExpect(content().string(containsString("Muse HTTP Relay Playground")));
+
+            // 7. 通过 Thymeleaf 表单 POST 保存连接器
+            mockMvc.perform(post("/connectors/save")
+                            .cookie(sessionCookie)
+                            .param("_csrf", csrfToken)
+                            .param("id", "ssh-ui-test")
+                            .param("name", "UI SSH")
+                            .param("type", "SSH")
+                            .param("authMode", "PASSWORD")
+                            .param("enabled", "true")
+                            .param("config.host", "10.0.0.5")
+                            .param("config.port", "22")
+                            .param("config.username", "ops")
+                            .param("config.password", "pw123"))
+                    .andExpect(status().is3xxRedirection())
+                    .andExpect(redirectedUrl("/"));
+
+            // 8. 验证 X COOKIE_AUTH（auth_token + ct0）配置创建、连通性测试、发推及按用户名查询
+            ConnectorProfile cookieProfile = new ConnectorProfile();
+            cookieProfile.setId("x-cookie-mock");
+            cookieProfile.setName("Cookie X");
+            cookieProfile.setType(ConnectorType.X);
+            cookieProfile.setAuthMode(AuthMode.COOKIE_AUTH);
+            ConnectorConfig cookieCfg = new ConnectorConfig();
+            cookieCfg.setApiBaseUrl(mockBaseUrl);
+            cookieCfg.setAuthToken("my-auth-token");
+            cookieCfg.setCt0("my-ct0-value");
+            cookieCfg.setGraphqlQueryIds("CreateTweet=customCreateId,UserByScreenName=customUserId");
+            cookieProfile.setConfig(cookieCfg);
+
+            mockMvc.perform(post("/api/connectors")
+                            .cookie(sessionCookie)
+                            .header(RelayAuthFilter.CSRF_HEADER_NAME, csrfToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(cookieProfile)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.config.authToken").value("****"))
+                    .andExpect(jsonPath("$.config.ct0").value("****"));
+
+            mockMvc.perform(post("/api/connectors/x-cookie-mock/test")
+                            .header(RelayAuthFilter.HEADER_NAME, relayApiKey))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.success").value(true))
+                    .andExpect(jsonPath("$.data.screen_name").value("normal_user"));
+
+            assertThat(lastCookieHeader.get()).isEqualTo("auth_token=my-auth-token; ct0=my-ct0-value");
+            assertThat(lastCsrfHeader.get()).isEqualTo("my-ct0-value");
+            assertThat(lastAuthTypeHeader.get()).isEqualTo("OAuth2Session");
+            assertThat(lastAuthHeader.get()).startsWith("Bearer ");
+
+            mockMvc.perform(post("/api/relay/x/x-cookie-mock/tweet")
+                            .header(RelayAuthFilter.HEADER_NAME, relayApiKey)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"text\":\"Cookie tweet\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.success").value(true))
+                    .andExpect(jsonPath("$.data.data.create_tweet.tweet_results.result.rest_id").value("98765"));
+
+            mockMvc.perform(get("/api/relay/x/x-cookie-mock/users/by/username/jack")
+                            .header(RelayAuthFilter.HEADER_NAME, relayApiKey))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.success").value(true))
+                    .andExpect(jsonPath("$.data.data.user.result.legacy.screen_name").value("jack"));
+
+            // 清理测试连接器
+            mockMvc.perform(delete("/api/connectors/x-mock").cookie(sessionCookie).header(RelayAuthFilter.CSRF_HEADER_NAME, csrfToken)).andExpect(status().isOk());
+            mockMvc.perform(delete("/api/connectors/tg-mock").cookie(sessionCookie).header(RelayAuthFilter.CSRF_HEADER_NAME, csrfToken)).andExpect(status().isOk());
+            mockMvc.perform(delete("/api/connectors/ssh-ui-test").cookie(sessionCookie).header(RelayAuthFilter.CSRF_HEADER_NAME, csrfToken)).andExpect(status().isOk());
+            mockMvc.perform(delete("/api/connectors/x-cookie-mock").cookie(sessionCookie).header(RelayAuthFilter.CSRF_HEADER_NAME, csrfToken)).andExpect(status().isOk());
+        } finally {
+            apiKeyService.deleteKey(issuedKey.record().getId());
+        }
     }
 
     private String extractCookieValue(String setCookieHeader, String name) {

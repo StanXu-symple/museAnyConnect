@@ -37,6 +37,39 @@ public final class ExceptionMessageConstants {
     public static final String AUTH_REQUIRED = "Authentication required. Please log in or configure X-Muse-Key";
     /** 无效 CSRF 令牌（Web 控制台） */
     public static final String AUTH_INVALID_CSRF_TOKEN = "Invalid CSRF token";
+    /** API Key 已过期提示 */
+    public static final String AUTH_API_KEY_EXPIRED = "API key has expired";
+    /** API Key 已吊销提示 */
+    public static final String AUTH_API_KEY_REVOKED = "API key has been revoked";
+    /** API Key 所在来源 IP 不在允许白名单范围内 */
+    public static final String AUTH_API_IP_NOT_ALLOWED = "Client IP is not allowed by API allowlist policy";
+    /** 管理面接口禁止普通 API Key 访问 */
+    public static final String AUTH_ADMIN_SESSION_REQUIRED =
+            "Admin session required; connector management and raw export endpoints are forbidden for API keys";
+    /** API Key 缺少调用该接口所需的 Scope 权限模板 */
+    public static final String AUTH_API_KEY_SCOPE_FORBIDDEN_FMT = "API key lacks required scope: %s";
+    /** API Key 未授权访问指定的连接器 Profile ID 模板 */
+    public static final String AUTH_API_KEY_PROFILE_FORBIDDEN_FMT = "API key is not allowed to access connector profile: %s";
+    /** API 认证失败次数过多触发 IP 锁定提示模板 */
+    public static final String AUTH_API_IP_LOCKED_FMT =
+            "Too many failed API authentication attempts; client IP temporarily locked for %d seconds";
+    /** API 请求触发速率限制提示模板 */
+    public static final String AUTH_API_RATE_LIMITED_FMT =
+            "API rate limit exceeded; retry after %d seconds";
+    /** 非法 IP 或 CIDR 格式提示模板 */
+    public static final String SECURITY_INVALID_CIDR_FMT = "无效的 IP 或 CIDR 规则: %s";
+    /** API Key 名称必填提示 */
+    public static final String API_KEY_NAME_REQUIRED = "API 密钥名称不能为空";
+    /** API Key 名称超长提示 */
+    public static final String API_KEY_NAME_TOO_LONG = "API 密钥名称不能超过 64 个字符";
+    /** API Key 至少选择一个 Scope 提示 */
+    public static final String API_KEY_SCOPE_REQUIRED = "请至少选择一个权限范围 (Scope)";
+    /** API Key 找不到提示前缀 */
+    public static final String API_KEY_NOT_FOUND_PREFIX = "API key not found: ";
+    /** API Key 已处于吊销状态无法轮换 */
+    public static final String API_KEY_CANNOT_ROTATE_REVOKED = "已吊销的 API 密钥无法直接轮换，请新建密钥";
+    /** API Key ID 分配失败异常 */
+    public static final String API_KEY_ID_ALLOCATION_FAILED = "Failed to allocate unique API key ID";
     /** 密码为空异常 */
     public static final String AUTH_PASSWORD_BLANK = "Password must not be blank";
     /** PBKDF2 迭代次数下限提示前缀 */

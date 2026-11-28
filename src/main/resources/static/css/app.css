@@ -857,3 +857,40 @@ textarea.form-control {
     font-size: 0.83rem;
     color: #334155;
 }
+
+/* API 密钥管理页与复选标签样式 */
+.secret-reveal-card {
+    border: 1px solid #86efac;
+    background: linear-gradient(135deg, #f0fdf4 0%, #ffffff 70%);
+}
+
+.checkbox-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.checkbox-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #f8fafc;
+    font-size: 0.82rem;
+    cursor: pointer;
+    user-select: none;
+}
+
+.checkbox-chip:hover {
+    border-color: #93c5fd;
+    background: #eff6ff;
+}
+
+.scope-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}

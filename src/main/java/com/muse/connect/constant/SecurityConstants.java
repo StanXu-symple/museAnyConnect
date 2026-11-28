@@ -1,7 +1,7 @@
 package com.muse.connect.constant;
 
 /**
- * 安全认证、会话管理、CSRF 防护、密码哈希与脱敏常量类。
+ * 安全认证、会话管理、API 密钥格式、限流响应头、CSRF 防护、密码哈希与脱敏常量类。
  */
 public final class SecurityConstants {
 
@@ -9,8 +9,6 @@ public final class SecurityConstants {
         throw new UnsupportedOperationException("常量类禁止实例化");
     }
 
-    /** 未配置环境变量时的默认回退中转 API Key */
-    public static final String DEFAULT_API_KEY = "123456789";
     /** 未配置环境变量时的默认管理员用户名 */
     public static final String DEFAULT_ADMIN_USERNAME = "admin";
     /** 未配置环境变量时的默认管理员登录密码 */
@@ -26,6 +24,19 @@ public final class SecurityConstants {
     public static final String COOKIE_SESSION = "MUSE_SESSION";
     /** 挂在 HttpServletRequest 上的管理员会话属性名 */
     public static final String ATTR_ADMIN_SESSION = "muse.admin.session";
+    /** 挂在 HttpServletRequest 上的已认证 API Key 主体属性名 */
+    public static final String ATTR_API_KEY_PRINCIPAL = "muse.api.key.principal";
+
+    /** 反向代理来源 IP 请求头 */
+    public static final String HEADER_X_FORWARDED_FOR = "X-Forwarded-For";
+    /** 反向代理协议请求头 */
+    public static final String HEADER_X_FORWARDED_PROTO = "X-Forwarded-Proto";
+    /** HTTPS 协议标识 */
+    public static final String SCHEME_HTTPS = "https";
+    /** 限流上限响应头（每分钟最大请求数） */
+    public static final String HEADER_RATE_LIMIT = "X-RateLimit-Limit";
+    /** 限流当前窗口剩余令牌数响应头 */
+    public static final String HEADER_RATE_LIMIT_REMAINING = "X-RateLimit-Remaining";
 
     /** 禁止 MIME 嗅探响应头名称 */
     public static final String HEADER_CONTENT_TYPE_OPTIONS = "X-Content-Type-Options";
@@ -52,6 +63,54 @@ public final class SecurityConstants {
     public static final String PBKDF2_DELIMITER = "$";
     /** PBKDF2 编码拆分正则 */
     public static final String PBKDF2_SPLIT_REGEX = "\\$";
+
+    /** 托管 API 密钥摘要哈希算法 */
+    public static final String HASH_ALGORITHM_SHA256 = "SHA-256";
+    /** 托管 API 密钥明文前缀 */
+    public static final String API_KEY_PREFIX = "mk_";
+    /** 托管 API 密钥分隔符 */
+    public static final String API_KEY_DELIMITER = "_";
+    /** 托管 API 密钥 ID 字母表（小写字母与数字） */
+    public static final String API_KEY_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+    /** 环境变量引导密钥虚拟 ID */
+    public static final String BOOTSTRAP_KEY_ID = "env-bootstrap";
+    /** 环境变量引导密钥展示名称 */
+    public static final String BOOTSTRAP_KEY_NAME = "环境变量引导密钥 (MUSE_RELAY_API_KEY)";
+    /** 限流按 IP 桶前缀 */
+    public static final String RATE_BUCKET_IP_PREFIX = "ip:";
+    /** 限流按密钥桶前缀 */
+    public static final String RATE_BUCKET_KEY_PREFIX = "key:";
+    /** 列表项逗号与空白拆分正则 */
+    public static final String LIST_SPLIT_REGEX = "[,;\\r\\n]+";
+    /** 列表项规范化拼接分隔符 */
+    public static final String LIST_JOIN_DELIMITER = ",";
+    /** 逗号分隔符 */
+    public static final String COMMA = ",";
+    /** CIDR 斜杠分隔符 */
+    public static final String CIDR_SLASH = "/";
+    /** 通配符标识（表示全部连接器） */
+    public static final String WILDCARD_ALL = "*";
+
+    /** Scope 编码：X 中转接口 */
+    public static final String SCOPE_RELAY_X = "relay:x";
+    /** Scope 标签：X 中转接口 */
+    public static final String SCOPE_LABEL_RELAY_X = "X 中转调用";
+    /** Scope 编码：Telegram 中转接口 */
+    public static final String SCOPE_RELAY_TELEGRAM = "relay:telegram";
+    /** Scope 标签：Telegram 中转接口 */
+    public static final String SCOPE_LABEL_RELAY_TELEGRAM = "Telegram 中转调用";
+    /** Scope 编码：SSH 中转接口 */
+    public static final String SCOPE_RELAY_SSH = "relay:ssh";
+    /** Scope 标签：SSH 中转接口 */
+    public static final String SCOPE_LABEL_RELAY_SSH = "SSH / SFTP 中转调用";
+    /** Scope 编码：只读连接器与运行状态 */
+    public static final String SCOPE_CONNECTORS_READ = "connectors:read";
+    /** Scope 标签：只读连接器与运行状态 */
+    public static final String SCOPE_LABEL_CONNECTORS_READ = "只读连接器列表、测试与状态";
+    /** Scope 编码：读取 AI 接口文档 */
+    public static final String SCOPE_AI_DOCS = "ai:docs";
+    /** Scope 标签：读取 AI 接口文档 */
+    public static final String SCOPE_LABEL_AI_DOCS = "AI 接口文档 (llms.txt / catalog)";
 
     /** 客户端 IP 缺失时的默认占位标识 */
     public static final String UNKNOWN_CLIENT_IP = "unknown";

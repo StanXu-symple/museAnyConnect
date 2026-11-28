@@ -4,8 +4,13 @@ import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.HttpConstants;
 import com.muse.connect.constant.RouteConstants;
 import com.muse.connect.constant.SecurityConstants;
+import com.muse.connect.security.ApiRoutePolicy;
+import com.muse.connect.security.ApiRoutePolicy.RouteRequirement;
+import com.muse.connect.security.ClientIpResolver;
 import com.muse.connect.service.AdminAuthService;
 import com.muse.connect.service.AdminAuthService.AdminSession;
+import com.muse.connect.service.ApiKeyService;
+import com.muse.connect.service.ApiKeyService.ApiAuthDecision;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -21,14 +26,16 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.Optional;
 import java.util.Set;
 
 /**
- * 统一安全过滤器，同时保护以下两类路由：
- * 1) Web 控制台路由（/、/connectors/**、/playground、/logout）：通过管理员会话 Cookie + CSRF 令牌校验
- * 2) 机器 API 路由（/api/**）：通过 X-Muse-Key 请求头或已认证的管理员会话校验（写操作需附带 CSRF 令牌）
+ * 统一安全过滤器，严格隔离以下两类访问通道：
+ * 1) Web 控制台与管理面路由（/、/connectors/**、/api-keys/**、/playground、/api/connectors/export 等）：
+ *    仅允许管理员会话 Cookie + CSRF 令牌访问；
+ * 2) 机器中转数据面路由（/api/relay/**、/api/ai/**、只读 /api/connectors、/api/stats）：
+ *    支持托管 API 密钥（X-Muse-Key）最小权限鉴权（含 Scope、Profile 绑定、IP 白名单、防爆破锁定与令牌桶限流），
+ *    或已认证管理员会话（写操作须附带 X-CSRF-Token）。
  */
 @Component
 public class RelayAuthFilter extends OncePerRequestFilter {
@@ -38,6 +45,7 @@ public class RelayAuthFilter extends OncePerRequestFilter {
     public static final String CSRF_PARAM_NAME = SecurityConstants.PARAM_CSRF;
     public static final String SESSION_COOKIE_NAME = SecurityConstants.COOKIE_SESSION;
     public static final String REQUEST_SESSION_ATTR = SecurityConstants.ATTR_ADMIN_SESSION;
+    public static final String REQUEST_API_KEY_ATTR = SecurityConstants.ATTR_API_KEY_PRINCIPAL;
 
     private static final Set<String> SAFE_METHODS = Set.of(
             HttpConstants.METHOD_GET,
@@ -46,12 +54,18 @@ public class RelayAuthFilter extends OncePerRequestFilter {
             HttpConstants.METHOD_TRACE
     );
 
-    private final AppProperties appProperties;
     private final AdminAuthService adminAuthService;
+    private final ApiKeyService apiKeyService;
+    private final ClientIpResolver clientIpResolver;
 
-    public RelayAuthFilter(AppProperties appProperties, AdminAuthService adminAuthService) {
-        this.appProperties = appProperties;
+    public RelayAuthFilter(
+            AdminAuthService adminAuthService,
+            ApiKeyService apiKeyService,
+            ClientIpResolver clientIpResolver
+    ) {
         this.adminAuthService = adminAuthService;
+        this.apiKeyService = apiKeyService;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @Override
@@ -75,7 +89,7 @@ public class RelayAuthFilter extends OncePerRequestFilter {
         Optional<AdminSession> session = attachSessionIfPresent(request);
 
         if (path.startsWith(RouteConstants.API_PREFIX)) {
-            handleApiRequest(request, response, filterChain, session);
+            handleApiRequest(request, response, filterChain, session, path);
             return;
         }
 
@@ -86,21 +100,36 @@ public class RelayAuthFilter extends OncePerRequestFilter {
             HttpServletRequest request,
             HttpServletResponse response,
             FilterChain filterChain,
-            Optional<AdminSession> session
+            Optional<AdminSession> session,
+            String path
     ) throws ServletException, IOException {
-        boolean apiKeyConfigured = StringUtils.hasText(appProperties.getApiKey());
         boolean adminAuthEnabled = adminAuthService.isEnabled();
+        String providedKey = request.getHeader(HEADER_NAME);
 
-        if (!apiKeyConfigured && !adminAuthEnabled) {
+        // 只要请求携带了 X-Muse-Key 请求头，就严格走 API Key 鉴权与风控链路，绝不静默降级到管理员会话
+        if (providedKey != null) {
+            String clientIp = clientIpResolver.resolveClientIp(request);
+            RouteRequirement requirement = ApiRoutePolicy.resolve(request.getMethod(), path);
+            ApiAuthDecision decision = apiKeyService.authenticateAndAuthorize(providedKey, clientIp, requirement);
+
+            if (decision.rateLimit() != null) {
+                response.setHeader(SecurityConstants.HEADER_RATE_LIMIT, String.valueOf(decision.rateLimit().limitRpm()));
+                response.setHeader(SecurityConstants.HEADER_RATE_LIMIT_REMAINING, String.valueOf(decision.rateLimit().remaining()));
+            }
+            if (!decision.allowed()) {
+                if (decision.retryAfterSeconds() > 0) {
+                    response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(decision.retryAfterSeconds()));
+                }
+                writeJsonError(response, decision.httpStatus(), decision.errorMessage());
+                return;
+            }
+
+            request.setAttribute(REQUEST_API_KEY_ATTR, decision.principal());
             filterChain.doFilter(request, response);
             return;
         }
 
-        if (apiKeyConfigured && hasValidApiKey(request)) {
-            filterChain.doFilter(request, response);
-            return;
-        }
-
+        // 未携带 API Key 时，若具备有效管理员会话，则校验写操作 CSRF 后放行（允许访问全部管理与调试接口）
         if (adminAuthEnabled && session.isPresent()) {
             if (!isSafeMethod(request.getMethod())) {
                 String csrf = request.getHeader(CSRF_HEADER_NAME);
@@ -113,7 +142,7 @@ public class RelayAuthFilter extends OncePerRequestFilter {
             return;
         }
 
-        String msg = apiKeyConfigured
+        String msg = apiKeyService.hasAnyActiveKey()
                 ? ExceptionMessageConstants.AUTH_INVALID_API_KEY
                 : ExceptionMessageConstants.AUTH_REQUIRED;
         writeJsonError(response, HttpServletResponse.SC_UNAUTHORIZED, msg);
@@ -132,7 +161,7 @@ public class RelayAuthFilter extends OncePerRequestFilter {
 
         if (session.isEmpty()) {
             if (extractSessionCookie(request).isPresent()) {
-                clearSessionCookie(request, response);
+                clearSessionCookie(request, response, clientIpResolver.isSecureRequest(request));
             }
             String redirectTarget = RouteConstants.LOGIN;
             if (HttpConstants.METHOD_GET.equalsIgnoreCase(request.getMethod())) {
@@ -170,12 +199,6 @@ public class RelayAuthFilter extends OncePerRequestFilter {
         Optional<AdminSession> session = adminAuthService.resolveSession(cookieVal.get());
         session.ifPresent(s -> request.setAttribute(REQUEST_SESSION_ATTR, s));
         return session;
-    }
-
-    private boolean hasValidApiKey(HttpServletRequest request) {
-        String expected = appProperties.getApiKey().trim();
-        String provided = request.getHeader(HEADER_NAME);
-        return provided != null && constantTimeEquals(expected, provided.trim());
     }
 
     private boolean isPublicPath(String path) {
@@ -219,9 +242,13 @@ public class RelayAuthFilter extends OncePerRequestFilter {
     }
 
     public static void clearSessionCookie(HttpServletRequest request, HttpServletResponse response) {
+        clearSessionCookie(request, response, request.isSecure());
+    }
+
+    public static void clearSessionCookie(HttpServletRequest request, HttpServletResponse response, boolean secure) {
         ResponseCookie cleared = ResponseCookie.from(SESSION_COOKIE_NAME, RouteConstants.EMPTY)
                 .httpOnly(true)
-                .secure(request.isSecure())
+                .secure(secure)
                 .path(RouteConstants.ROOT)
                 .sameSite(SecurityConstants.COOKIE_SAME_SITE_LAX)
                 .maxAge(0)
@@ -239,13 +266,7 @@ public class RelayAuthFilter extends OncePerRequestFilter {
         response.setStatus(status);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.getWriter().write(SecurityConstants.FILTER_JSON_ERROR_FMT.formatted(status, message));
-    }
-
-    private boolean constantTimeEquals(String a, String b) {
-        return MessageDigest.isEqual(
-                a.getBytes(StandardCharsets.UTF_8),
-                b.getBytes(StandardCharsets.UTF_8)
-        );
+        String escaped = message == null ? "" : message.replace("\\", "\\\\").replace("\"", "\\\"");
+        response.getWriter().write(SecurityConstants.FILTER_JSON_ERROR_FMT.formatted(status, escaped));
     }
 }

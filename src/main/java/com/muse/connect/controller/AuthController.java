@@ -5,6 +5,7 @@ import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.RouteConstants;
 import com.muse.connect.constant.SecurityConstants;
 import com.muse.connect.constant.WebViewConstants;
+import com.muse.connect.security.ClientIpResolver;
 import com.muse.connect.service.AdminAuthService;
 import com.muse.connect.service.AdminAuthService.AdminSession;
 import com.muse.connect.service.AdminAuthService.AuthResult;
@@ -26,9 +27,11 @@ import java.util.Map;
 public class AuthController {
 
     private final AdminAuthService adminAuthService;
+    private final ClientIpResolver clientIpResolver;
 
-    public AuthController(AdminAuthService adminAuthService) {
+    public AuthController(AdminAuthService adminAuthService, ClientIpResolver clientIpResolver) {
         this.adminAuthService = adminAuthService;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @GetMapping(RouteConstants.HEALTH)
@@ -54,7 +57,7 @@ public class AuthController {
         if (loggedOut != null) {
             model.addAttribute(WebViewConstants.ATTR_MESSAGE, WebViewConstants.MSG_LOGGED_OUT);
         }
-        long lockedSec = adminAuthService.getLockoutRemainingSeconds(request.getRemoteAddr());
+        long lockedSec = adminAuthService.getLockoutRemainingSeconds(clientIpResolver.resolveClientIp(request));
         if (lockedSec > 0) {
             model.addAttribute(WebViewConstants.ATTR_ERROR, formatLockoutMessage(lockedSec));
         }
@@ -77,13 +80,13 @@ public class AuthController {
         // 使先前可能存在的会话 Cookie 失效，防止会话固定攻击
         RelayAuthFilter.extractSessionCookie(request).ifPresent(adminAuthService::invalidateSession);
 
-        AuthResult result = adminAuthService.authenticate(username, password, request.getRemoteAddr());
+        AuthResult result = adminAuthService.authenticate(username, password, clientIpResolver.resolveClientIp(request));
         String safeNext = resolveNext(next);
 
         if (result.status() == AuthResult.Status.SUCCESS && result.session() != null) {
             ResponseCookie cookie = ResponseCookie.from(RelayAuthFilter.SESSION_COOKIE_NAME, result.session().id())
                     .httpOnly(true)
-                    .secure(request.isSecure())
+                    .secure(clientIpResolver.isSecureRequest(request))
                     .path(RouteConstants.ROOT)
                     .sameSite(SecurityConstants.COOKIE_SAME_SITE_LAX)
                     .maxAge(adminAuthService.getSessionTtl())
@@ -108,7 +111,7 @@ public class AuthController {
     @PostMapping(RouteConstants.LOGOUT)
     public String logout(HttpServletRequest request, HttpServletResponse response) {
         RelayAuthFilter.extractSessionCookie(request).ifPresent(adminAuthService::invalidateSession);
-        RelayAuthFilter.clearSessionCookie(request, response);
+        RelayAuthFilter.clearSessionCookie(request, response, clientIpResolver.isSecureRequest(request));
         return adminAuthService.isEnabled() ? RouteConstants.REDIRECT_LOGIN_LOGGED_OUT : RouteConstants.REDIRECT_ROOT;
     }
 

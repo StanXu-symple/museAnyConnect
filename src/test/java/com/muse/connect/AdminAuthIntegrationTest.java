@@ -72,10 +72,13 @@ class AdminAuthIntegrationTest {
         mockMvc.perform(get("/api/connectors/export"))
                 .andExpect(status().isUnauthorized());
 
-        // 3. 机器 API 调用方携带 X-Muse-Key 即可成功访问，无需浏览器会话或 CSRF 令牌
+        // 3. 机器 API 调用方携带 X-Muse-Key 可访问数据面只读/中转接口，但禁止访问连接器管理与明文导出接口
         mockMvc.perform(get("/api/stats").header(RelayAuthFilter.HEADER_NAME, "machine-secret-key"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.stats.connectorCount").isNumber());
+
+        mockMvc.perform(get("/api/connectors/export").header(RelayAuthFilter.HEADER_NAME, "machine-secret-key"))
+                .andExpect(status().isForbidden());
 
         // 4. 连续登录失败 3 次后触发 IP 临时锁定
         mockMvc.perform(post("/login")
@@ -163,8 +166,14 @@ class AdminAuthIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value("tg-auth-test"));
 
+        // 删除连接器属于管理面接口，API Key 必须被拒绝（403），仅允许管理员会话 + CSRF 执行
         mockMvc.perform(delete("/api/connectors/tg-auth-test")
                         .header(RelayAuthFilter.HEADER_NAME, "machine-secret-key"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/connectors/tg-auth-test")
+                        .cookie(sessionCookie)
+                        .header(RelayAuthFilter.CSRF_HEADER_NAME, csrfToken))
                 .andExpect(status().isOk());
 
         // 9. 退出登录后会话立即失效

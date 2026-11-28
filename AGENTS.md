@@ -11,9 +11,9 @@
 - **SSH**：`com.github.mwiede:jsch`，每次请求独立建立并及时关闭 Session/Channel，禁止泄漏连接。
 
 ## 2. 数据库极简原则
-1. SQLite 仅存储核心连接配置表 `connector_profile`，不得在 SQLite 中增加日志表、历史记录表、用户会话表或大字段附件表。
+1. SQLite 仅存储低频核心配置表（`connector_profile` 连接器配置表与 `api_key` 托管密钥哈希/策略表），不得在 SQLite 中增加日志表、历史记录表、用户会话表或大字段附件表；`api_key` 仅存随机盐与 SHA-256 摘要，严禁存储明文密钥，最近使用时间等高频状态仅驻留 JVM 内存。
 2. HikariCP 连接池保持单写入连接（`maximum-pool-size=1`）并启用 WAL + `busy_timeout=5000`，避免锁冲突并维持极低内存占用。
-3. 临时观测数据（如最近中转请求流水）一律存放在 JVM 定长环形缓冲区（`RelayActivityBuffer`），严格限制上限条数。
+3. 临时观测数据（如最近中转请求流水、API 限流令牌桶与防爆破失败计数）一律存放在 JVM 有界内存结构（如 `RelayActivityBuffer`、`TokenBucketRateLimiter`、`IpFailureLockoutGuard`），严格限制上限条数。
 
 ## 3. 代码组织与安全规范
 - 包根目录：`com.muse.connect`

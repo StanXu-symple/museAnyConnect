@@ -17,6 +17,8 @@ public final class StorageConstants {
     public static final String PREFIX_MUSE_RELAY = "muse.relay";
     /** 管理员认证配置属性前缀 */
     public static final String PREFIX_MUSE_AUTH = "muse.auth";
+    /** API 安全防护配置属性前缀 */
+    public static final String PREFIX_MUSE_SECURITY = "muse.security";
     /** 数据根目录属性键 */
     public static final String PROP_DATA_DIR = "muse.data.dir";
     /** SQLite 目录属性键 */
@@ -46,6 +48,17 @@ public final class StorageConstants {
     public static final String COL_ENABLED = "enabled";
     public static final String COL_CONFIG_JSON = "config_json";
     public static final String COL_UPDATED_AT = "updated_at";
+    public static final String COL_KEY_PREFIX = "key_prefix";
+    public static final String COL_SALT_B64 = "salt_b64";
+    public static final String COL_SECRET_HASH_B64 = "secret_hash_b64";
+    public static final String COL_SCOPES = "scopes";
+    public static final String COL_ALLOWED_PROFILE_IDS = "allowed_profile_ids";
+    public static final String COL_ALLOWED_CIDRS = "allowed_cidrs";
+    public static final String COL_RATE_LIMIT_RPM = "rate_limit_rpm";
+    public static final String COL_EXPIRES_AT = "expires_at";
+    public static final String COL_REVOKED_AT = "revoked_at";
+    public static final String COL_ROTATED_FROM_ID = "rotated_from_id";
+    public static final String COL_CREATED_AT = "created_at";
 
     // =========================================================================
     // 4. SQL 语句
@@ -75,6 +88,22 @@ public final class StorageConstants {
     /** 统计连接器表有效数据字节数 */
     public static final String SQL_QUERY_DB_DATA_BYTES =
             "SELECT COALESCE(SUM(LENGTH(CAST(id AS BLOB)) + LENGTH(CAST(name AS BLOB)) + LENGTH(CAST(type AS BLOB)) + LENGTH(CAST(auth_mode AS BLOB)) + LENGTH(CAST(config_json AS BLOB)) + 9), 0) FROM connector_profile";
+
+    /** 查询全部 API 密钥配置（按创建时间倒序） */
+    public static final String SQL_API_KEY_FIND_ALL =
+            "SELECT id, name, key_prefix, salt_b64, secret_hash_b64, scopes, allowed_profile_ids, allowed_cidrs, rate_limit_rpm, expires_at, revoked_at, rotated_from_id, created_at, updated_at FROM api_key ORDER BY created_at DESC";
+    /** 按主键查询 API 密钥配置 */
+    public static final String SQL_API_KEY_FIND_BY_ID =
+            "SELECT id, name, key_prefix, salt_b64, secret_hash_b64, scopes, allowed_profile_ids, allowed_cidrs, rate_limit_rpm, expires_at, revoked_at, rotated_from_id, created_at, updated_at FROM api_key WHERE id = ?";
+    /** 插入新 API 密钥配置 */
+    public static final String SQL_API_KEY_INSERT =
+            "INSERT INTO api_key (id, name, key_prefix, salt_b64, secret_hash_b64, scopes, allowed_profile_ids, allowed_cidrs, rate_limit_rpm, expires_at, revoked_at, rotated_from_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    /** 更新 API 密钥过期或吊销时间 */
+    public static final String SQL_API_KEY_UPDATE_LIFECYCLE =
+            "UPDATE api_key SET expires_at = ?, revoked_at = ?, updated_at = ? WHERE id = ?";
+    /** 按主键删除 API 密钥配置 */
+    public static final String SQL_API_KEY_DELETE_BY_ID =
+            "DELETE FROM api_key WHERE id = ?";
 
     // =========================================================================
     // 5. 连接器 ID 正则与生成规则

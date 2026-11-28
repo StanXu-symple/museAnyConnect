@@ -96,10 +96,12 @@ class AdminAuthServiceTest {
                 .isEqualTo(AuthResult.Status.INVALID_CREDENTIALS);
 
         AppProperties appProps = new AppProperties();
-        assertThat(appProps.getApiKey()).isEqualTo("123456789");
+        assertThat(appProps.getApiKey()).isEmpty();
         appProps.setApiKey("   ");
-        assertThat(appProps.getApiKey()).isEqualTo("123456789");
+        assertThat(appProps.getApiKey()).isEmpty();
         appProps.setApiKey("custom-key");
         assertThat(appProps.getApiKey()).isEqualTo("custom-key");
+        appProps.clearApiKey();
+        assertThat(appProps.getApiKey()).isEmpty();
     }
 }

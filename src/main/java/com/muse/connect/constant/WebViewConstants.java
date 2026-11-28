@@ -21,6 +21,13 @@ public final class WebViewConstants {
     public static final String ATTR_CONNECTORS = "connectors";
     public static final String ATTR_ACTIVITIES = "activities";
     public static final String ATTR_API_KEY_ENABLED = "apiKeyEnabled";
+    public static final String ATTR_ACTIVE_API_KEY_COUNT = "activeApiKeyCount";
+    public static final String ATTR_BOOTSTRAP_KEY_ENABLED = "bootstrapKeyEnabled";
+    public static final String ATTR_API_KEYS = "apiKeys";
+    public static final String ATTR_API_KEY_SCOPES = "apiKeyScopes";
+    public static final String ATTR_SECURITY_POLICY = "securityPolicy";
+    public static final String ATTR_CREATED_PLAIN_KEY = "createdPlainKey";
+    public static final String ATTR_CREATED_KEY_NAME = "createdKeyName";
     public static final String ATTR_PROFILE = "profile";
     public static final String ATTR_EDITING = "editing";
     public static final String ATTR_CONNECTOR_TYPES = "connectorTypes";
@@ -69,9 +76,29 @@ public final class WebViewConstants {
     public static final String MSG_TEST_FAILED_FMT = "连通性测试失败 [%s]: %s (HTTP %d)";
     /** 导入连接配置成功提示模板（填入导入条数） */
     public static final String MSG_IMPORT_SUCCESS_FMT = "成功导入 %d 条连接配置";
+    /** 创建 API 密钥成功提示模板（填入名称与前缀） */
+    public static final String MSG_API_KEY_CREATED_FMT = "已签发 API 密钥 [%s] (%s...)，明文仅展示一次，请立即妥善保存";
+    /** 轮换 API 密钥成功提示模板（依次填入名称、新前缀、宽限小时数） */
+    public static final String MSG_API_KEY_ROTATED_FMT = "已平滑轮换 API 密钥 [%s] -> 新前缀 %s...，旧密钥将在 %d 小时后自动过期";
+    /** 轮换 API 密钥成功提示模板（立即吊销旧密钥） */
+    public static final String MSG_API_KEY_ROTATED_IMMEDIATE_FMT = "已轮换 API 密钥 [%s] -> 新前缀 %s...，旧密钥已立即吊销";
+    /** 吊销 API 密钥成功提示模板 */
+    public static final String MSG_API_KEY_REVOKED_FMT = "已吊销 API 密钥 [%s] (%s...)";
+    /** 删除 API 密钥成功提示模板 */
+    public static final String MSG_API_KEY_DELETED_FMT = "已永久删除 API 密钥 %s";
 
     /** 活动记录时间格式 */
     public static final String TIME_PATTERN_HMS = "HH:mm:ss";
+    /** 密钥时间展示格式 */
+    public static final String TIME_PATTERN_YMD_HM = "yyyy-MM-dd HH:mm";
+    /** 无过期时间展示文本 */
+    public static final String LABEL_NEVER_EXPIRES = "永不过期";
+    /** 未使用展示文本 */
+    public static final String LABEL_NEVER_USED = "尚未使用";
+    /** 全部连接器展示文本 */
+    public static final String LABEL_ALL_PROFILES = "全部连接器";
+    /** 不限 IP 展示文本 */
+    public static final String LABEL_ANY_IP = "不限来源 IP";
     /** 参数校验错误拼接分隔符 */
     public static final String VALIDATION_ERROR_DELIMITER = "; ";
 }

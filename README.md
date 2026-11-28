@@ -74,8 +74,8 @@ museAnyConnect/
    jdbc:sqlite:${MUSE_DATA_DIR}/sqlite/muse-connect.db?journal_mode=WAL&busy_timeout=5000&synchronous=NORMAL&foreign_keys=ON
    ```
    - `HikariCP` 连接池收紧为 `maximum-pool-size=1`，避免 SQLite 并发写锁竞争并压低内存占用。
-4. **单表极简 Schema**：SQLite 中仅持久化 `connector_profile` 一张表，每条连接配置序列化为紧凑 JSON，**不在数据库中存储调用日志、审计流水或登录会话**。
-5. **调用日志走 JVM 定长环形缓冲区**：最近 100 条请求记录存放在 `RelayActivityBuffer`（`ConcurrentLinkedDeque` 定长淘汰），数据库文件不会随调用次数膨胀。
+4. **极简配置 Schema**：SQLite 仅持久化 `connector_profile`（连接器配置）与 `api_key`（托管 API 密钥随机盐/SHA-256 摘要与权限策略）两张低频配置表，**不在数据库中存储明文 API Key、调用日志、审计流水、最近使用时间或登录会话**。
+5. **观测与风控状态走有界 JVM 内存**：最近 100 条请求记录存放在 `RelayActivityBuffer`（`ConcurrentLinkedDeque` 定长淘汰），速率限制令牌桶、按 IP 防爆破计数与密钥最近使用时间均驻留有界 JVM 内存，数据库文件不会随调用次数膨胀。
 
 ---
 
@@ -121,7 +121,15 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
 | `muse.auth.max-failed-attempts` | `MUSE_AUTH_MAX_FAILED_ATTEMPTS` | `5` | 单个 IP 连续登录失败触发锁定的阈值 |
 | `muse.auth.lockout-minutes` | `MUSE_AUTH_LOCKOUT_MINUTES` | `15` | 触发防爆破锁定后的冷却时间（分钟） |
 | `muse.auth.allow-raw-export` | `MUSE_ALLOW_RAW_EXPORT` | `true` | 是否允许导出含明文凭据的连接器 JSON（生产可设为 `false` 禁用） |
-| `muse.relay.api-key` | `MUSE_RELAY_API_KEY` | `123456789`（兜底默认值） | 机器调用 `/api/**` 请求头 `X-Muse-Key` 校验密钥（未配置或留空时兜底为 `123456789`） |
+| `muse.relay.api-key` | `MUSE_RELAY_API_KEY` | `""`（默认关闭） | 可选：环境变量引导 API Key（默认留空，已取消 `123456789` 弱默认回退；仅允许访问中转/只读数据面，禁止访问连接器管理与明文导出接口；推荐在控制台 `/api-keys` 签发托管密钥） |
+| `muse.security.allowed-cidrs` | `MUSE_API_ALLOWED_CIDRS` | `""` | 可选：全局 API 来源 IP / CIDR 白名单（逗号分隔，支持 IPv4/IPv6，如 `127.0.0.1/32,100.64.0.0/10`） |
+| `muse.security.trusted-proxies` | `MUSE_TRUSTED_PROXIES` | `""` | 可选：受信任反向代理 IP / CIDR 列表；仅直连对端命中时才解析 `X-Forwarded-For` / `X-Forwarded-Proto`，防止伪造转发头绕过限流与白名单 |
+| `muse.security.rate-limit-rpm` | `MUSE_API_RATE_LIMIT_RPM` | `120` | API 密钥默认每分钟请求上限（RPM，基于 JVM 有界令牌桶） |
+| `muse.security.rate-limit-burst` | `MUSE_API_RATE_LIMIT_BURST` | `30` | API 密钥默认令牌桶突发容量 |
+| `muse.security.max-failed-attempts` | `MUSE_API_MAX_FAILED_ATTEMPTS` | `10` | 单个 IP 连续提交无效 API Key 触发锁定的阈值（与 `/login` 独立计数） |
+| `muse.security.lockout-minutes` | `MUSE_API_LOCKOUT_MINUTES` | `15` | API 防爆破锁定冷却时间（分钟） |
+| `muse.security.default-key-ttl-days` | `MUSE_API_DEFAULT_KEY_TTL_DAYS` | `90` | 控制台签发 API Key 的默认有效期天数（`0` 表示不过期） |
+| `muse.security.rotation-grace-hours` | `MUSE_API_ROTATION_GRACE_HOURS` | `24` | 平滑轮换 API Key 时旧密钥自动保留的宽限小时数（`0` 表示立即吊销旧密钥） |
 | `muse.relay.telegram-bridge-url` | `MUSE_TELEGRAM_BRIDGE_URL` | `http://127.0.0.1:8081` | Telegram 个人账号 `gotd/td` 侧车服务默认地址（Docker 镜像已内置自动拉起，监听回环 `127.0.0.1:8081`） |
 | `muse.relay.telegram-bridge-token` | `MUSE_TELEGRAM_BRIDGE_TOKEN` | `""` | 可选：调用侧车时附带的 `X-Bridge-Token` 共享鉴权密钥（容器内置侧车会自动同步该值） |
 | — | `MUSE_EMBEDDED_TG_BRIDGE` | `true`（仅 Docker 镜像） | 是否在容器启动时自动拉起内置 `tg-user-bridge` 侧车；若对接外部独立侧车可设为 `false` |
@@ -129,11 +137,15 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
 | `muse.relay.activity-buffer-size` | `MUSE_ACTIVITY_BUFFER_SIZE` | `100` | JVM 环形日志最大条数 |
 
 #### 登录权限与安全机制说明
-- **零数据库侵入**：登录账号、PBKDF2 密码哈希、有界内存会话（上限 64 条）与 IP 防爆破计数均独立驻留 JVM 内存，不向 SQLite 写入任何用户或会话表，容器重启后所有历史会话自动失效。
-- **双轨鉴权**：
-  - 配置 `MUSE_ADMIN_PASSWORD`（或 `MUSE_ADMIN_PASSWORD_HASH`）后，控制台页面（`/`、`/connectors/**`、`/playground`）与 `/api/**` 均受保护；未登录访问页面自动跳转 `/login`，未认证调用 `/api/**` 返回 `401`。
-  - 同时配置 `MUSE_RELAY_API_KEY` 时，外部机器/Muse 通过请求头 `X-Muse-Key` 访问 `/api/**`，管理员登录后可在浏览器 Playground 直接调试。
-- **纵深防护**：Cookie 强制 `HttpOnly` + `SameSite=Lax`（反代 HTTPS 下自动开启 `Secure`），所有 Web 变更表单与导出接口强制校验 CSRF Token，并内置按 IP 登录防爆破锁定与安全响应头；登录页可选勾选“保存账号信息”使用当前浏览器 `localStorage` 本地缓存并支持一键清除。
+- **管理面与数据面严格隔离**：
+  - Web 控制台（`/`、`/connectors/**`、`/api-keys/**`、`/playground`、`/ai-docs`）以及管理类 API（`GET /api/connectors/export`、`POST /api/connectors`、`POST /api/connectors/import`、`POST /api/connectors/{id}/toggle`、`DELETE /api/connectors/{id}`、`/api/connectors/telegram/auth/**`）**仅允许管理员会话 Cookie + CSRF Token 访问，所有 API Key 一律返回 `403`**。
+  - 机器调用数据面（`/api/relay/**`、`/api/ai/**`、只读 `GET /api/connectors`、`GET /api/connectors/{id}`、`POST /api/connectors/{id}/test`、`GET /api/stats`）通过控制台 `/api-keys` 签发的托管 API Key（格式 `mk_<id>_<secret>`）鉴权，支持细粒度 **Scope**（`relay:x`、`relay:telegram`、`relay:ssh`、`connectors:read`、`ai:docs`）、**连接器 Profile 级绑定**、**单密钥/全局 IP CIDR 白名单**、**过期时间**、**平滑轮换（双密钥宽限期）**与**即时吊销**。
+- **纵深防护与防伪造 IP**：
+  - 管理员密码采用 PBKDF2-HMAC-SHA256 慢哈希，托管 API Key 仅在 SQLite 存储随机盐 + SHA-256 摘要（明文仅签发/轮换时展示一次）；
+  - 取消 `123456789` 弱默认回退密钥；
+  - 内置独立分桶的按 IP 防爆破锁定（`/login` 与 `/api/**` 独立计数）与纯 JDK 有界内存令牌桶限流（返回 `429` 与 `Retry-After` / `X-RateLimit-*`）；
+  - 关闭框架自动信任 `X-Forwarded-*`（`server.forward-headers-strategy: none`），仅在直连对端命中 `MUSE_TRUSTED_PROXIES` 时才采信转发头；
+  - Cookie 强制 `HttpOnly` + `SameSite=Lax`（HTTPS 或受信任代理 `X-Forwarded-Proto: https` 下自动开启 `Secure`），所有 Web 变更表单与管理员写操作 API 强制校验 CSRF Token。
 
 ### Docker 与 GitHub Actions (GHCR) 自动构建部署（单镜像开箱即用）
 
