@@ -29,34 +29,6 @@ public final class RouteConstants {
     public static final String CSS_PREFIX = "/css/";
     /** 机器 API 路径前缀 */
     public static final String API_PREFIX = "/api/";
-    /** 中转数据面根路径前缀 */
-    public static final String API_RELAY_PREFIX = "/api/relay/";
-    /** X 中转数据面路径前缀 */
-    public static final String API_RELAY_X_PREFIX = "/api/relay/x/";
-    /** Telegram 中转数据面路径前缀 */
-    public static final String API_RELAY_TELEGRAM_PREFIX = "/api/relay/telegram/";
-    /** SSH 中转数据面路径前缀 */
-    public static final String API_RELAY_SSH_PREFIX = "/api/relay/ssh/";
-    /** AI 文档接口路径前缀 */
-    public static final String API_AI_PREFIX = "/api/ai/";
-    /** 连接器集合完整路径 */
-    public static final String API_CONNECTORS_FULL = "/api/connectors";
-    /** 连接器子路径前缀 */
-    public static final String API_CONNECTORS_PREFIX = "/api/connectors/";
-    /** 连接器明文导出完整路径 */
-    public static final String API_CONNECTOR_EXPORT_FULL = "/api/connectors/export";
-    /** 连接器批量导入完整路径 */
-    public static final String API_CONNECTOR_IMPORT_FULL = "/api/connectors/import";
-    /** Telegram 交互登录路径前缀 */
-    public static final String API_TELEGRAM_AUTH_PREFIX = "/api/connectors/telegram/auth/";
-    /** 连接器连通性测试后缀 */
-    public static final String SUFFIX_TEST = "/test";
-    /** 连接器启停切换后缀 */
-    public static final String SUFFIX_TOGGLE = "/toggle";
-    /** 系统统计完整路径 */
-    public static final String API_STATS_FULL = "/api/stats";
-    /** API 密钥管理接口前缀（仅管理员会话访问） */
-    public static final String API_KEYS_PREFIX = "/api/keys";
 
     // =========================================================================
     // 2. REST API 控制器路由（@RequestMapping / 子路径）

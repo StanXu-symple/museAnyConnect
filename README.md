@@ -137,9 +137,10 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
 | `muse.relay.activity-buffer-size` | `MUSE_ACTIVITY_BUFFER_SIZE` | `100` | JVM 环形日志最大条数 |
 
 #### 登录权限与安全机制说明
-- **管理面与数据面严格隔离**：
-  - Web 控制台（`/`、`/connectors/**`、`/api-keys/**`、`/playground`、`/ai-docs`）以及管理类 API（`GET /api/connectors/export`、`POST /api/connectors`、`POST /api/connectors/import`、`POST /api/connectors/{id}/toggle`、`DELETE /api/connectors/{id}`、`/api/connectors/telegram/auth/**`）**仅允许管理员会话 Cookie + CSRF Token 访问，所有 API Key 一律返回 `403`**。
-  - 机器调用数据面（`/api/relay/**`、`/api/ai/**`、只读 `GET /api/connectors`、`GET /api/connectors/{id}`、`POST /api/connectors/{id}/test`、`GET /api/stats`）通过控制台 `/api-keys` 签发的托管 API Key（格式 `mk_<id>_<secret>`）鉴权，支持细粒度 **Scope**（`relay:x`、`relay:telegram`、`relay:ssh`、`connectors:read`、`ai:docs`）、**连接器 Profile 级绑定**、**单密钥/全局 IP CIDR 白名单**、**过期时间**、**平滑轮换（双密钥宽限期）**与**即时吊销**。
+- **基于 `@ApiAccess` 注解的管理面与数据面隔离（默认拒绝）**：
+  - `ApiRoutePolicy` 在启动期自动扫描 Spring MVC 的 `RequestMappingHandlerMapping` 与 `@ApiAccess` 注解（方法级优先于类级），并按 `PathPattern.SPECIFICITY_COMPARATOR` 排序，确保字面量管理路由严格优先于模板路径。
+  - Web 控制台（`/`、`/connectors/**`、`/api-keys/**`、`/playground`、`/ai-docs`）以及未标注数据面 `@ApiAccess` 或显式标注 `@ApiAccess(adminOnly = true)` 的管理类 API（`GET /api/connectors/export`、`POST /api/connectors`、`POST /api/connectors/import`、`POST /api/connectors/{id}/toggle`、`DELETE /api/connectors/{id}`、`/api/connectors/telegram/auth/**` 等）**仅允许管理员会话 Cookie + CSRF Token 访问，所有 API Key 一律返回 `403`**。
+  - 标注了数据面 `@ApiAccess(scope = ..., profileIdParam = ...)` 的中转与只读接口（`/api/relay/**`、`/api/ai/**`、只读 `GET /api/connectors`、`GET /api/connectors/{id}`、`POST /api/connectors/{id}/test`、`GET /api/stats`）通过控制台 `/api-keys` 签发的托管 API Key（格式 `mk_<id>_<secret>`）鉴权，支持细粒度 **Scope**（`relay:x`、`relay:telegram`、`relay:ssh`、`connectors:read`、`ai:docs`）、**连接器 Profile 级绑定**、**单密钥/全局 IP CIDR 白名单**、**过期时间**、**平滑轮换（双密钥宽限期）**与**即时吊销**。
 - **纵深防护与防伪造 IP**：
   - 管理员密码采用 PBKDF2-HMAC-SHA256 慢哈希，托管 API Key 仅在 SQLite 存储随机盐 + SHA-256 摘要（明文仅签发/轮换时展示一次）；
   - 取消 `123456789` 弱默认回退密钥；

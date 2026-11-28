@@ -5,7 +5,10 @@ import com.muse.connect.aidoc.AiDocMeta;
 import com.muse.connect.aidoc.AiEndpoint;
 import com.muse.connect.aidoc.AiField;
 import com.muse.connect.constant.RouteConstants;
+import com.muse.connect.constant.SecurityConstants;
+import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.model.RelayResponse;
+import com.muse.connect.security.ApiAccess;
 import com.muse.connect.service.XRelayService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -20,6 +23,7 @@ import java.util.Map;
 @RestController
 @RequestMapping(RouteConstants.API_RELAY_X_BASE)
 @AiApiGroup(AiDocMeta.GROUP_X_RELAY)
+@ApiAccess(scope = ApiKeyScope.RELAY_X, profileIdParam = SecurityConstants.PATH_VAR_PROFILE_ID)
 public class XRelayController {
 
     private final XRelayService xRelayService;

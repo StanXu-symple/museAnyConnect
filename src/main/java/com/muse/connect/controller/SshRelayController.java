@@ -5,7 +5,10 @@ import com.muse.connect.aidoc.AiDocMeta;
 import com.muse.connect.aidoc.AiEndpoint;
 import com.muse.connect.aidoc.AiField;
 import com.muse.connect.constant.RouteConstants;
+import com.muse.connect.constant.SecurityConstants;
+import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.model.RelayResponse;
+import com.muse.connect.security.ApiAccess;
 import com.muse.connect.service.SshRelayService;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -16,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping(RouteConstants.API_RELAY_SSH_BASE)
 @AiApiGroup(AiDocMeta.GROUP_SSH_RELAY)
+@ApiAccess(scope = ApiKeyScope.RELAY_SSH, profileIdParam = SecurityConstants.PATH_VAR_PROFILE_ID)
 public class SshRelayController {
 
     private final SshRelayService sshRelayService;

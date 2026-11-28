@@ -10,10 +10,12 @@ import com.muse.connect.constant.HttpConstants;
 import com.muse.connect.constant.RouteConstants;
 import com.muse.connect.constant.SecurityConstants;
 import com.muse.connect.constant.WebViewConstants;
+import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.RelayResponse;
 import com.muse.connect.model.SystemStats;
 import com.muse.connect.repository.RelayActivityBuffer;
+import com.muse.connect.security.ApiAccess;
 import com.muse.connect.service.AdminAuthService;
 import com.muse.connect.service.ApiKeyService.AuthenticatedPrincipal;
 import com.muse.connect.service.ConnectorException;
@@ -101,6 +103,7 @@ public class ConnectorApiController {
     }
 
     @AiEndpoint(AiDocMeta.EP_CONNECTOR_LIST)
+    @ApiAccess(scope = ApiKeyScope.CONNECTORS_READ)
     @GetMapping(RouteConstants.API_CONNECTORS)
     public List<ConnectorProfile> list(HttpServletRequest request) {
         List<ConnectorProfile> all = connectorService.listMasked();
@@ -114,16 +117,19 @@ public class ConnectorApiController {
     }
 
     @AiEndpoint(AiDocMeta.EP_CONNECTOR_GET)
+    @ApiAccess(scope = ApiKeyScope.CONNECTORS_READ, profileIdParam = SecurityConstants.PATH_VAR_ID)
     @GetMapping(RouteConstants.API_CONNECTOR_BY_ID)
     public ConnectorProfile get(@PathVariable @AiField(AiDocMeta.FIELD_CONNECTOR_ID) String id) {
         return connectorService.getMasked(id);
     }
 
+    @ApiAccess(adminOnly = true)
     @PostMapping(RouteConstants.API_CONNECTORS)
     public ConnectorProfile upsert(@Valid @RequestBody ConnectorProfile profile) {
         return connectorService.upsert(profile);
     }
 
+    @ApiAccess(adminOnly = true)
     @PostMapping(RouteConstants.API_CONNECTOR_TOGGLE)
     public Map<String, Object> toggle(@PathVariable String id) {
         boolean enabled = connectorService.toggleEnabled(id);
@@ -131,17 +137,20 @@ public class ConnectorApiController {
     }
 
     @AiEndpoint(AiDocMeta.EP_CONNECTOR_TEST)
+    @ApiAccess(scope = ApiKeyScope.CONNECTORS_READ, profileIdParam = SecurityConstants.PATH_VAR_ID)
     @PostMapping(RouteConstants.API_CONNECTOR_TEST)
     public RelayResponse test(@PathVariable @AiField(AiDocMeta.FIELD_CONNECTOR_ID) String id) {
         return connectorService.testConnection(id);
     }
 
+    @ApiAccess(adminOnly = true)
     @DeleteMapping(RouteConstants.API_CONNECTOR_BY_ID)
     public Map<String, Object> delete(@PathVariable String id) {
         connectorService.delete(id);
         return Map.of(WebViewConstants.KEY_DELETED, true, WebViewConstants.KEY_ID, id);
     }
 
+    @ApiAccess(adminOnly = true)
     @GetMapping(RouteConstants.API_CONNECTOR_EXPORT)
     public ResponseEntity<List<ConnectorProfile>> exportJson() {
         if (!adminAuthService.isAllowRawExport()) {
@@ -154,13 +163,15 @@ public class ConnectorApiController {
                 .body(connectorService.exportAllRaw());
     }
 
+    @ApiAccess(adminOnly = true)
     @PostMapping(RouteConstants.API_CONNECTOR_IMPORT)
     public Map<String, Object> importJson(@RequestBody List<ConnectorProfile> profiles) {
         connectorService.importAll(profiles);
         return Map.of(WebViewConstants.KEY_IMPORTED, profiles != null ? profiles.size() : 0);
     }
 
-    /** 发起 Telegram 个人账号验证码登录（由控制台或管理员 API 调用） */
+    /** 发起 Telegram 个人账号验证码登录（仅管理员会话调用） */
+    @ApiAccess(adminOnly = true)
     @PostMapping(RouteConstants.API_TELEGRAM_AUTH_START)
     public Object startTelegramUserAuth(@RequestBody TelegramAuthStartRequest req) {
         return telegramRelayService.startUserAuth(
@@ -174,7 +185,8 @@ public class ConnectorApiController {
         );
     }
 
-    /** 提交 Telegram 登录验证码及可选 2FA 云密码，换取持久化 Session 字符串 */
+    /** 提交 Telegram 登录验证码及可选 2FA 云密码，换取持久化 Session 字符串（仅管理员会话调用） */
+    @ApiAccess(adminOnly = true)
     @PostMapping(RouteConstants.API_TELEGRAM_AUTH_VERIFY)
     public Object verifyTelegramUserAuth(@RequestBody TelegramAuthVerifyRequest req) {
         return telegramRelayService.verifyUserAuth(
@@ -186,7 +198,8 @@ public class ConnectorApiController {
         );
     }
 
-    /** 发起 Telegram 个人账号二维码扫码登录（免收验证码） */
+    /** 发起 Telegram 个人账号二维码扫码登录（免收验证码，仅管理员会话调用） */
+    @ApiAccess(adminOnly = true)
     @PostMapping(RouteConstants.API_TELEGRAM_AUTH_QR_START)
     public Object startTelegramQrAuth(@RequestBody TelegramQrStartRequest req) {
         return telegramRelayService.startQrUserAuth(
@@ -199,7 +212,8 @@ public class ConnectorApiController {
         );
     }
 
-    /** 轮询 Telegram 二维码扫码状态或提交 2FA 云密码，换取持久化 Session 字符串 */
+    /** 轮询 Telegram 二维码扫码状态或提交 2FA 云密码，换取持久化 Session 字符串（仅管理员会话调用） */
+    @ApiAccess(adminOnly = true)
     @PostMapping(RouteConstants.API_TELEGRAM_AUTH_QR_POLL)
     public Object pollTelegramQrAuth(@RequestBody TelegramQrPollRequest req) {
         return telegramRelayService.pollQrUserAuth(
@@ -211,6 +225,7 @@ public class ConnectorApiController {
     }
 
     @AiEndpoint(AiDocMeta.EP_SYSTEM_STATS)
+    @ApiAccess(scope = ApiKeyScope.CONNECTORS_READ)
     @GetMapping(RouteConstants.API_STATS)
     public Map<String, Object> stats() {
         SystemStats stats = connectorService.getStats();

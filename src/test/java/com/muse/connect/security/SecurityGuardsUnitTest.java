@@ -2,14 +2,18 @@ package com.muse.connect.security;
 
 import com.muse.connect.config.ApiSecurityProperties;
 import com.muse.connect.model.ApiKeyScope;
+import com.muse.connect.security.ApiRoutePolicy.CompiledRoute;
 import com.muse.connect.security.ApiRoutePolicy.RouteRequirement;
 import com.muse.connect.security.IpFailureLockoutGuard.LockoutOutcome;
 import com.muse.connect.security.TokenBucketRateLimiter.RateLimitDecision;
 import com.muse.connect.service.ConnectorException;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.util.pattern.PathPatternParser;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -100,45 +104,34 @@ class SecurityGuardsUnitTest {
     }
 
     @Test
-    void classifiesAdminOnlyAndDataPlaneApiRoutesStrictly() {
-        // 高危管理面路由一律标记为仅限管理员
-        assertThat(ApiRoutePolicy.resolve("GET", "/api/connectors/export").adminOnly()).isTrue();
-        assertThat(ApiRoutePolicy.resolve("POST", "/api/connectors/import").adminOnly()).isTrue();
-        assertThat(ApiRoutePolicy.resolve("POST", "/api/connectors").adminOnly()).isTrue();
-        assertThat(ApiRoutePolicy.resolve("DELETE", "/api/connectors/ssh-1").adminOnly()).isTrue();
-        assertThat(ApiRoutePolicy.resolve("POST", "/api/connectors/ssh-1/toggle").adminOnly()).isTrue();
-        assertThat(ApiRoutePolicy.resolve("POST", "/api/connectors/telegram/auth/start").adminOnly()).isTrue();
-        assertThat(ApiRoutePolicy.resolve("GET", "/api/keys").adminOnly()).isTrue();
-        assertThat(ApiRoutePolicy.resolve("GET", "/api/unknown/route").adminOnly()).isTrue();
+    void ranksLiteralAdminRoutesAheadOfTemplateRoutesAndPreventsEncodingBypass() {
+        PathPatternParser parser = PathPatternParser.defaultInstance;
+        // 故意先放入模板路径再放入字面量管理路径，验证 ApiRoutePolicy 会按特异度自动排序
+        ApiRoutePolicy policy = ApiRoutePolicy.forRoutes(List.of(
+                new CompiledRoute(parser.parse("/api/connectors/{id}"), Set.of("GET", "HEAD"), false, ApiKeyScope.CONNECTORS_READ, "id"),
+                new CompiledRoute(parser.parse("/api/connectors/export"), Set.of("GET", "HEAD"), true, null, ""),
+                new CompiledRoute(parser.parse("/api/relay/x/{profileId}/tweet"), Set.of("POST"), false, ApiKeyScope.RELAY_X, "profileId")
+        ));
 
-        // 数据面与只读发现路由精准映射 Scope 与 Profile ID
-        RouteRequirement xReq = ApiRoutePolicy.resolve("POST", "/api/relay/x/x-main/tweet");
-        assertThat(xReq.adminOnly()).isFalse();
-        assertThat(xReq.requiredScope()).isEqualTo(ApiKeyScope.RELAY_X);
-        assertThat(xReq.targetProfileId()).isEqualTo("x-main");
+        // 字面量 /api/connectors/export 及其 URL 编码变形 /api/connectors/%65xport 均必须命中 adminOnly
+        assertThat(policy.resolve("GET", "/api/connectors/export").adminOnly()).isTrue();
+        assertThat(policy.resolve("GET", "/api/connectors/%65xport").adminOnly()).isTrue();
+        assertThat(policy.resolve("GET", "/api/connectors/%ZZbad").adminOnly()).isTrue();
 
-        RouteRequirement tgReq = ApiRoutePolicy.resolve("GET", "/api/relay/telegram/tg-bot/dialogs");
-        assertThat(tgReq.adminOnly()).isFalse();
-        assertThat(tgReq.requiredScope()).isEqualTo(ApiKeyScope.RELAY_TELEGRAM);
-        assertThat(tgReq.targetProfileId()).isEqualTo("tg-bot");
+        // 合法连接器 ID 命中模板数据面路由并提取 profileId
+        RouteRequirement getProfile = policy.resolve("GET", "/api/connectors/x-main");
+        assertThat(getProfile.adminOnly()).isFalse();
+        assertThat(getProfile.requiredScope()).isEqualTo(ApiKeyScope.CONNECTORS_READ);
+        assertThat(getProfile.targetProfileId()).isEqualTo("x-main");
 
-        RouteRequirement sshReq = ApiRoutePolicy.resolve("POST", "/api/relay/ssh/prod-box/exec");
-        assertThat(sshReq.adminOnly()).isFalse();
-        assertThat(sshReq.requiredScope()).isEqualTo(ApiKeyScope.RELAY_SSH);
-        assertThat(sshReq.targetProfileId()).isEqualTo("prod-box");
+        // 中转路由正确提取 profileId
+        RouteRequirement tweetReq = policy.resolve("POST", "/api/relay/x/x-main/tweet");
+        assertThat(tweetReq.adminOnly()).isFalse();
+        assertThat(tweetReq.requiredScope()).isEqualTo(ApiKeyScope.RELAY_X);
+        assertThat(tweetReq.targetProfileId()).isEqualTo("x-main");
 
-        RouteRequirement aiReq = ApiRoutePolicy.resolve("GET", "/api/ai/llms.txt");
-        assertThat(aiReq.adminOnly()).isFalse();
-        assertThat(aiReq.requiredScope()).isEqualTo(ApiKeyScope.AI_DOCS);
-
-        RouteRequirement listReq = ApiRoutePolicy.resolve("GET", "/api/connectors");
-        assertThat(listReq.adminOnly()).isFalse();
-        assertThat(listReq.requiredScope()).isEqualTo(ApiKeyScope.CONNECTORS_READ);
-        assertThat(listReq.targetProfileId()).isNull();
-
-        RouteRequirement testReq = ApiRoutePolicy.resolve("POST", "/api/connectors/x-main/test");
-        assertThat(testReq.adminOnly()).isFalse();
-        assertThat(testReq.requiredScope()).isEqualTo(ApiKeyScope.CONNECTORS_READ);
-        assertThat(testReq.targetProfileId()).isEqualTo("x-main");
+        // 未注册的方法或路径默认拒绝（adminOnly）
+        assertThat(policy.resolve("DELETE", "/api/connectors/x-main").adminOnly()).isTrue();
+        assertThat(policy.resolve("GET", "/api/unknown/route").adminOnly()).isTrue();
     }
 }

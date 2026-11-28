@@ -7,6 +7,8 @@ import com.muse.connect.model.AuthMode;
 import com.muse.connect.model.ConnectorConfig;
 import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
+import com.muse.connect.security.ApiRoutePolicy;
+import com.muse.connect.security.ApiRoutePolicy.RouteRequirement;
 import com.muse.connect.service.ApiKeyService;
 import com.muse.connect.service.ApiKeyService.CreateApiKeyRequest;
 import com.muse.connect.service.ApiKeyService.IssuedApiKey;
@@ -65,6 +67,46 @@ class ApiKeySecurityIntegrationTest {
 
     @Autowired
     private ConnectorService connectorService;
+
+    @Autowired
+    private ApiRoutePolicy apiRoutePolicy;
+
+    @Test
+    void scansApiAccessAnnotationsAcrossAllControllersWithDefaultDeny() {
+        // 确认从 Spring MVC RequestMappingHandlerMapping 自动扫描出的全部控制器路由策略符合预期
+        assertThat(apiRoutePolicy.resolve("GET", "/api/connectors/export").adminOnly()).isTrue();
+        assertThat(apiRoutePolicy.resolve("GET", "/api/connectors/%65xport").adminOnly()).isTrue();
+        assertThat(apiRoutePolicy.resolve("POST", "/api/connectors/import").adminOnly()).isTrue();
+        assertThat(apiRoutePolicy.resolve("POST", "/api/connectors").adminOnly()).isTrue();
+        assertThat(apiRoutePolicy.resolve("DELETE", "/api/connectors/sec-x-one").adminOnly()).isTrue();
+        assertThat(apiRoutePolicy.resolve("POST", "/api/connectors/sec-x-one/toggle").adminOnly()).isTrue();
+        assertThat(apiRoutePolicy.resolve("POST", "/api/connectors/telegram/auth/start").adminOnly()).isTrue();
+        assertThat(apiRoutePolicy.resolve("GET", "/api/unmapped/endpoint").adminOnly()).isTrue();
+
+        RouteRequirement xTweet = apiRoutePolicy.resolve("POST", "/api/relay/x/x-main/tweet");
+        assertThat(xTweet.adminOnly()).isFalse();
+        assertThat(xTweet.requiredScope()).isEqualTo(ApiKeyScope.RELAY_X);
+        assertThat(xTweet.targetProfileId()).isEqualTo("x-main");
+
+        RouteRequirement tgDialogs = apiRoutePolicy.resolve("GET", "/api/relay/telegram/tg-user/dialogs");
+        assertThat(tgDialogs.adminOnly()).isFalse();
+        assertThat(tgDialogs.requiredScope()).isEqualTo(ApiKeyScope.RELAY_TELEGRAM);
+        assertThat(tgDialogs.targetProfileId()).isEqualTo("tg-user");
+
+        RouteRequirement sshExec = apiRoutePolicy.resolve("POST", "/api/relay/ssh/prod-box/exec");
+        assertThat(sshExec.adminOnly()).isFalse();
+        assertThat(sshExec.requiredScope()).isEqualTo(ApiKeyScope.RELAY_SSH);
+        assertThat(sshExec.targetProfileId()).isEqualTo("prod-box");
+
+        RouteRequirement aiDoc = apiRoutePolicy.resolve("GET", "/api/ai/llms.txt");
+        assertThat(aiDoc.adminOnly()).isFalse();
+        assertThat(aiDoc.requiredScope()).isEqualTo(ApiKeyScope.AI_DOCS);
+
+        RouteRequirement testConn = apiRoutePolicy.resolve("POST", "/api/connectors/sec-x-one/test");
+        assertThat(testConn.adminOnly()).isFalse();
+        assertThat(testConn.requiredScope()).isEqualTo(ApiKeyScope.CONNECTORS_READ);
+        assertThat(testConn.targetProfileId()).isEqualTo("sec-x-one");
+    }
 
     @Test
     void enforcesAdminPlaneIsolationScopesProfilesIpAllowlistRateLimitLockoutAndRotation() throws Exception {

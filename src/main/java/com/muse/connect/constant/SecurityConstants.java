@@ -91,6 +91,11 @@ public final class SecurityConstants {
     /** 通配符标识（表示全部连接器） */
     public static final String WILDCARD_ALL = "*";
 
+    /** 路径变量名：连接器 Profile ID（中转控制器） */
+    public static final String PATH_VAR_PROFILE_ID = "profileId";
+    /** 路径变量名：资源 ID（连接器控制器） */
+    public static final String PATH_VAR_ID = "id";
+
     /** Scope 编码：X 中转接口 */
     public static final String SCOPE_RELAY_X = "relay:x";
     /** Scope 标签：X 中转接口 */

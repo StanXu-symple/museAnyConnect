@@ -57,15 +57,18 @@ public class RelayAuthFilter extends OncePerRequestFilter {
     private final AdminAuthService adminAuthService;
     private final ApiKeyService apiKeyService;
     private final ClientIpResolver clientIpResolver;
+    private final ApiRoutePolicy apiRoutePolicy;
 
     public RelayAuthFilter(
             AdminAuthService adminAuthService,
             ApiKeyService apiKeyService,
-            ClientIpResolver clientIpResolver
+            ClientIpResolver clientIpResolver,
+            ApiRoutePolicy apiRoutePolicy
     ) {
         this.adminAuthService = adminAuthService;
         this.apiKeyService = apiKeyService;
         this.clientIpResolver = clientIpResolver;
+        this.apiRoutePolicy = apiRoutePolicy;
     }
 
     @Override
@@ -109,7 +112,7 @@ public class RelayAuthFilter extends OncePerRequestFilter {
         // 只要请求携带了 X-Muse-Key 请求头，就严格走 API Key 鉴权与风控链路，绝不静默降级到管理员会话
         if (providedKey != null) {
             String clientIp = clientIpResolver.resolveClientIp(request);
-            RouteRequirement requirement = ApiRoutePolicy.resolve(request.getMethod(), path);
+            RouteRequirement requirement = apiRoutePolicy.resolve(request.getMethod(), path);
             ApiAuthDecision decision = apiKeyService.authenticateAndAuthorize(providedKey, clientIp, requirement);
 
             if (decision.rateLimit() != null) {

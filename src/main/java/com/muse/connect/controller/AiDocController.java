@@ -3,6 +3,8 @@ package com.muse.connect.controller;
 import com.muse.connect.aidoc.AiDocService;
 import com.muse.connect.constant.HttpConstants;
 import com.muse.connect.constant.RouteConstants;
+import com.muse.connect.model.ApiKeyScope;
+import com.muse.connect.security.ApiAccess;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,6 +21,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping(RouteConstants.API_AI_BASE)
+@ApiAccess(scope = ApiKeyScope.AI_DOCS)
 public class AiDocController {
 
     private static final MediaType TEXT_MARKDOWN_UTF8 = MediaType.parseMediaType(HttpConstants.MIME_TEXT_MARKDOWN_UTF8);
