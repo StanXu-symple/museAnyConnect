@@ -96,10 +96,10 @@ public enum AiDocMeta {
             20
     ),
 
-    /** Telegram 通用 Bot API 方法透传接口（仅 BOT_TOKEN 模式） */
+    /** Telegram Bot API 安全业务方法白名单调用接口（仅 BOT_TOKEN 模式） */
     EP_TELEGRAM_CALL_METHOD(
-            "Invoke any Telegram Bot API method directly (BOT_TOKEN only)",
-            "Passes JSON payload directly to https://api.telegram.org/bot<token>/<method>.",
+            "Invoke an allowlisted Telegram Bot API business method (BOT_TOKEN only)",
+            "Passes JSON payload to https://api.telegram.org/bot<token>/<method>. Restricted to safe business methods (blocks setWebhook, deleteWebhook, logOut, close, setMyCommands, etc.) and optional per-profile allowedBotMethods.",
             30
     ),
 

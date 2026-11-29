@@ -238,6 +238,12 @@ public final class ExceptionMessageConstants {
     public static final String TELEGRAM_TEXT_REQUIRED = "Message text is required";
     /** Telegram Bot API 方法名非法 */
     public static final String TELEGRAM_INVALID_METHOD_NAME = "Invalid Telegram Bot API method name";
+    /** Telegram Bot API 方法不在安全白名单内提示模板 */
+    public static final String TELEGRAM_METHOD_NOT_ALLOWED_FMT =
+            "Telegram Bot API method '%s' is not allowed by security allowlist";
+    /** Telegram Bot 配置的 allowedBotMethods 包含非法或管理类方法提示模板 */
+    public static final String TELEGRAM_ALLOWED_METHODS_CONFIG_INVALID_FMT =
+            "Telegram Bot 方法白名单包含不允许的方法（%s）：仅允许安全业务方法子集，禁止 setWebhook/logOut 等管理类方法";
     /** Telegram botToken 缺失 */
     public static final String TELEGRAM_BOT_TOKEN_MISSING = "Telegram botToken is missing";
     /** Telegram API 返回错误 */

@@ -282,7 +282,7 @@ docker run -d --name muse-any-connect -p 8080:8080 -v ./data:/data muse-any-conn
     2. **手机号验证码登录**：输入带 `+` 国际区号的手机号接收验证码（含可选 2FA）并自动回填；
     3. **导入 Telethon `StringSession`**：支持直接粘贴通过 Python `Telethon` 导出的 `StringSession` 字符串，侧车自动转换识别。
 - **支持字段**：
-  - Bot 模式：`botToken`、`defaultChatId`、`parseMode`（`MarkdownV2` / `HTML` / 空）、`proxyHost`、`proxyPort`、`timeoutMs`（上游端点固定为官方 `https://api.telegram.org`，禁止自定义 `apiBaseUrl`）。
+  - Bot 模式：`botToken`、`allowedBotMethods`（可选，逗号分隔方法子集白名单，留空沿用内置安全业务方法白名单，自动拦截 `setWebhook`/`deleteWebhook`/`logOut`/`close`/`setMyCommands` 等管理与生命周期方法）、`defaultChatId`、`parseMode`（`MarkdownV2` / `HTML` / 空）、`proxyHost`、`proxyPort`、`timeoutMs`（上游端点固定为官方 `https://api.telegram.org`，禁止自定义 `apiBaseUrl`）。
   - 个人账号模式：`telegramApiId`、`telegramApiHash`、`telegramSession`、`telegramBridgeToken`、`defaultChatId`、`parseMode`（`HTML` / 空）、`proxyHost`（默认 HTTP CONNECT，填 `socks5://host` 支持 SOCKS5）、`proxyPort`、`timeoutMs`（严格直连本机固定端点 `http://127.0.0.1:8081/bridge/*`，禁止自定义 `apiBaseUrl` / `bridgeUrl` 或修改端口）。
 
 ### 4.3 SSH 远程服务器
@@ -344,7 +344,7 @@ docker run -d --name muse-any-connect -p 8080:8080 -v ./data:/data muse-any-conn
   ```
 - **Bot API 专属接口 (`BOT_TOKEN`)**：
   - `GET /api/relay/telegram/{profileId}/updates?offset=0&limit=20&timeout=0` — 拉取机器人消息更新
-  - `POST /api/relay/telegram/{profileId}/method/{method}` — 通用 Bot API 方法透传（如 `getMe`、`sendPhoto`、`getChat`）
+  - `POST /api/relay/telegram/{profileId}/method/{method}` — 白名单内的 Bot API 业务方法调用（如 `getMe`、`sendPhoto`、`getChat`、`editMessageText`；默认拒绝 `setWebhook`/`logOut`/`deleteWebhook`/`setMyCommands` 等管理方法，且支持通过 `allowedBotMethods` 进一步收窄）
 - **个人账号 MTProto 专属接口 (`USER_SESSION` / `gotd/td`)**：
   - `GET /api/relay/telegram/{profileId}/dialogs?limit=30&offsetDate=0&folderId=0` — 列举所有私聊/群组/超级群/频道并返回标准 `chatId`
   - `GET /api/relay/telegram/{profileId}/history?chatId=-1001234567890&limit=20&offsetId=0` — 读取群组、频道或私聊历史消息（`chatId` 支持 `-100...`、`-...`、用户 ID、`@username` 或 `me`）

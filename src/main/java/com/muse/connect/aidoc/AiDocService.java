@@ -5,6 +5,7 @@ import com.muse.connect.config.RelayAuthFilter;
 import com.muse.connect.constant.AiDocConstants;
 import com.muse.connect.constant.HttpConstants;
 import com.muse.connect.constant.RouteConstants;
+import com.muse.connect.model.AuthMode;
 import com.muse.connect.model.ConnectorConfig;
 import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
@@ -303,9 +304,14 @@ public class AiDocService {
                     + AiDocConstants.CONSTRAINT_SEMICOLON_SPACE + sftpSummary;
         }
         if (profile.getType() == ConnectorType.TELEGRAM) {
-            return StringUtils.hasText(cfg.getDefaultChatId())
+            String base = StringUtils.hasText(cfg.getDefaultChatId())
                     ? AiDocConstants.CONSTRAINT_TG_DEFAULT_CHAT + cfg.getDefaultChatId()
                     : AiDocConstants.CONSTRAINT_TG_CHAT_REQUIRED;
+            if (profile.getAuthMode() == AuthMode.BOT_TOKEN && StringUtils.hasText(cfg.getAllowedBotMethods())) {
+                return base + AiDocConstants.CONSTRAINT_SEMICOLON_SPACE
+                        + AiDocConstants.CONSTRAINT_TG_ALLOWED_METHODS_PREFIX + cfg.getAllowedBotMethods();
+            }
+            return base;
         }
         if (profile.getType() == ConnectorType.X) {
             return switch (profile.getAuthMode()) {

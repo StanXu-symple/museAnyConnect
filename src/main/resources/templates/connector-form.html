@@ -218,6 +218,10 @@
                         <label for="botToken">Bot Token *</label>
                         <input id="botToken" type="text" class="form-control mono" th:field="*{config.botToken}" placeholder="123456:ABC-DEF...">
                     </div>
+                    <div class="form-group">
+                        <label for="allowedBotMethods">允许调用的 Bot 方法白名单（可选，逗号分隔，须为安全业务方法子集）</label>
+                        <input id="allowedBotMethods" type="text" class="form-control mono" th:field="*{config.allowedBotMethods}" placeholder="例如：sendMessage,getMe,sendPhoto（留空使用内置安全业务白名单，自动禁止 setWebhook/logOut 等管理方法）">
+                    </div>
                 </div>
 
                 <!-- Telegram 个人账号 MTProto (gotd/td) 专属配置 -->

@@ -23,6 +23,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import java.util.List;
 import java.util.regex.Matcher;
@@ -138,6 +139,7 @@ class SshSecurityIntegrationTest {
             );
 
             mockMvc.perform(post("/api/relay/ssh/ssh-legacy-empty/exec")
+                            .with(testClientIp())
                             .header(RelayAuthFilter.HEADER_NAME, sshKey.plainKey())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"command\":\"ls\"}"))
@@ -145,12 +147,14 @@ class SshSecurityIntegrationTest {
                     .andExpect(jsonPath("$.error", containsString("default-deny")));
 
             mockMvc.perform(post("/api/relay/ssh/ssh-legacy-empty/sftp/read")
+                            .with(testClientIp())
                             .header(RelayAuthFilter.HEADER_NAME, sshKey.plainKey())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"remotePath\":\"/etc/passwd\"}"))
                     .andExpect(status().isForbidden());
 
             mockMvc.perform(post("/api/relay/ssh/ssh-legacy-empty/sftp/write")
+                            .with(testClientIp())
                             .header(RelayAuthFilter.HEADER_NAME, sshKey.plainKey())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"remotePath\":\"/tmp/pwn\",\"content\":\"hi\",\"append\":false}"))
@@ -168,30 +172,35 @@ class SshSecurityIntegrationTest {
                     .andExpect(jsonPath("$.config.allowedSftpRoots").value("/opt/muse/work"));
 
             mockMvc.perform(post("/api/relay/ssh/ssh-safe-test/exec")
+                            .with(testClientIp())
                             .header(RelayAuthFilter.HEADER_NAME, sshKey.plainKey())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"command\":\"ls & id\"}"))
                     .andExpect(status().isForbidden());
 
             mockMvc.perform(post("/api/relay/ssh/ssh-safe-test/exec")
+                            .with(testClientIp())
                             .header(RelayAuthFilter.HEADER_NAME, sshKey.plainKey())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"command\":\"ls > /tmp/out\"}"))
                     .andExpect(status().isForbidden());
 
             mockMvc.perform(post("/api/relay/ssh/ssh-safe-test/sftp/read")
+                            .with(testClientIp())
                             .header(RelayAuthFilter.HEADER_NAME, sshKey.plainKey())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"remotePath\":\"/etc/passwd\"}"))
                     .andExpect(status().isForbidden());
 
             mockMvc.perform(post("/api/relay/ssh/ssh-safe-test/sftp/read")
+                            .with(testClientIp())
                             .header(RelayAuthFilter.HEADER_NAME, sshKey.plainKey())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"remotePath\":\"/opt/muse/work/../../etc/passwd\"}"))
                     .andExpect(status().isForbidden());
 
             mockMvc.perform(post("/api/relay/ssh/ssh-safe-test/sftp/write")
+                            .with(testClientIp())
                             .header(RelayAuthFilter.HEADER_NAME, sshKey.plainKey())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"remotePath\":\"/opt/muse/work/a.txt\",\"content\":\"hi\",\"append\":false}"))
@@ -246,6 +255,13 @@ class SshSecurityIntegrationTest {
         Matcher matcher = CSRF_PATTERN.matcher(home.getResponse().getContentAsString());
         assertThat(matcher.find()).isTrue();
         return new AdminAuthContext(cookie, matcher.group(1));
+    }
+
+    private RequestPostProcessor testClientIp() {
+        return request -> {
+            request.setRemoteAddr("198.51.100.22");
+            return request;
+        };
     }
 
     private record AdminAuthContext(Cookie cookie, String csrf) {}

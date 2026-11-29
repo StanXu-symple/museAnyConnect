@@ -158,13 +158,49 @@ class OutboundSecurityUnitTest {
         assertThatThrownBy(() -> policy.validateXWebOrAssetUri(URI.create("https://evil.example/main.js")))
                 .isInstanceOf(ConnectorException.class);
 
-        // Telegram Bot 官方 URI 锁定与 Token 字符安全校验
+        // Telegram Bot 官方 URI 锁定、全局安全方法白名单与 Profile 子集白名单校验
         assertThat(policy.buildTelegramBotUri("123456:ABC-def", "getMe").toString())
                 .isEqualTo("https://api.telegram.org/bot123456:ABC-def/getMe");
+        assertThat(policy.buildTelegramBotUri("123456:ABC-def", "sendPhoto").toString())
+                .isEqualTo("https://api.telegram.org/bot123456:ABC-def/sendPhoto");
         assertThatThrownBy(() -> policy.buildTelegramBotUri("123456@evil.com/x", "getMe"))
                 .isInstanceOf(ConnectorException.class);
         assertThatThrownBy(() -> policy.buildTelegramBotUri("123456:ABC", "../getMe"))
                 .isInstanceOf(ConnectorException.class);
+
+        // 管理与生命周期方法（含大小写变形）一律被全局白名单拒绝（403）
+        for (String blockedMethod : new String[]{
+                "setWebhook", "SetWebhook", "deleteWebhook", "getWebhookInfo",
+                "logOut", "close", "setMyCommands", "deleteMyCommands",
+                "setMyName", "banChatMember", "promoteChatMember"
+        }) {
+            assertThatThrownBy(() -> policy.validateTelegramBotMethod(null, blockedMethod, true))
+                    .as("预期全局白名单拒绝 Bot 管理方法: %s", blockedMethod)
+                    .isInstanceOf(ConnectorException.class);
+            assertThatThrownBy(() -> policy.buildTelegramBotUri("123456:ABC", blockedMethod))
+                    .as("预期 URI 构建层同样拒绝 Bot 管理方法: %s", blockedMethod)
+                    .isInstanceOf(ConnectorException.class);
+        }
+
+        // Profile 级 allowedBotMethods 可收缩子集校验与配置校验
+        ConnectorConfig tgNarrow = new ConnectorConfig();
+        tgNarrow.setAllowedBotMethods("sendMessage, getMe");
+        policy.validateConnectorConfig(ConnectorType.TELEGRAM, AuthMode.BOT_TOKEN, tgNarrow);
+        assertThat(policy.validateTelegramBotMethod(tgNarrow, "sendMessage", true)).isEqualTo("sendMessage");
+        assertThat(policy.validateTelegramBotMethod(tgNarrow, "getMe", true)).isEqualTo("getMe");
+        assertThatThrownBy(() -> policy.validateTelegramBotMethod(tgNarrow, "sendPhoto", true))
+                .isInstanceOf(ConnectorException.class);
+        assertThatThrownBy(() -> policy.validateTelegramBotMethod(tgNarrow, "getUpdates", true))
+                .isInstanceOf(ConnectorException.class);
+
+        // 配置阶段尝试在 allowedBotMethods 中夹带管理类方法或通配符一律 400 拒绝
+        for (String badAllowlist : new String[]{"setWebhook", "sendMessage,logOut", "SetWebhook", "*", " , "}) {
+            ConnectorConfig tgBadAllowlist = new ConnectorConfig();
+            tgBadAllowlist.setAllowedBotMethods(badAllowlist);
+            assertThatThrownBy(() -> policy.validateConnectorConfig(ConnectorType.TELEGRAM, AuthMode.BOT_TOKEN, tgBadAllowlist))
+                    .as("预期拒绝非法 allowedBotMethods 配置: %s", badAllowlist)
+                    .isInstanceOf(ConnectorException.class);
+        }
 
         // 代理主机拦截云元数据，但放行本地常用代理
         policy.validateProxyHost("127.0.0.1");

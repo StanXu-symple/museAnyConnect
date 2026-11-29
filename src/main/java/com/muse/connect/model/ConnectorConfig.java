@@ -30,6 +30,8 @@ public class ConnectorConfig {
     private String botToken;
     private String defaultChatId;
     private String parseMode;
+    /** Bot 模式可选方法白名单（逗号分隔，必须为全局安全业务方法白名单的子集；留空沿用全局安全白名单） */
+    private String allowedBotMethods;
     private Integer telegramApiId;
     private String telegramApiHash;
     private String telegramSession;
@@ -67,6 +69,7 @@ public class ConnectorConfig {
         copy.botToken = maskIfPresent(this.botToken);
         copy.defaultChatId = this.defaultChatId;
         copy.parseMode = this.parseMode;
+        copy.allowedBotMethods = this.allowedBotMethods;
         copy.telegramApiId = this.telegramApiId;
         copy.telegramApiHash = maskIfPresent(this.telegramApiHash);
         copy.telegramSession = maskIfPresent(this.telegramSession);
@@ -232,6 +235,14 @@ public class ConnectorConfig {
 
     public void setParseMode(String parseMode) {
         this.parseMode = trimToNull(parseMode);
+    }
+
+    public String getAllowedBotMethods() {
+        return allowedBotMethods;
+    }
+
+    public void setAllowedBotMethods(String allowedBotMethods) {
+        this.allowedBotMethods = trimToNull(allowedBotMethods);
     }
 
     public Integer getTelegramApiId() {

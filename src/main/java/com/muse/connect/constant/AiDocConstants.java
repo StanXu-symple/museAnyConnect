@@ -114,6 +114,7 @@ public final class AiDocConstants {
     public static final String CONSTRAINT_SEMICOLON_SPACE = "; ";
     public static final String CONSTRAINT_TG_DEFAULT_CHAT = "defaultChatId=";
     public static final String CONSTRAINT_TG_CHAT_REQUIRED = "chatId required per request";
+    public static final String CONSTRAINT_TG_ALLOWED_METHODS_PREFIX = "allowedBotMethods=";
     public static final String CONSTRAINT_X_OAUTH1A = "read & write (HMAC-SHA1 signed)";
     public static final String CONSTRAINT_X_BEARER = "Bearer / OAuth 2.0 token";
     public static final String CONSTRAINT_X_COOKIE = "web cookie session (auth_token + ct0, /i/api/**)";

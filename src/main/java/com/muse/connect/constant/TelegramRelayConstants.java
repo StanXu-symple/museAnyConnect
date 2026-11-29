@@ -26,6 +26,41 @@ public final class TelegramRelayConstants {
     public static final String METHOD_GET_ME = "getMe";
     /** 合法 Bot API 方法名校验正则 */
     public static final String METHOD_NAME_REGEX = "^[a-zA-Z0-9_]+$";
+    /** Profile 级 Bot 方法白名单分隔符 */
+    public static final String BOT_METHOD_DELIMITER = ",";
+    /**
+     * 全局允许调用的 Telegram Bot API 安全业务方法白名单（硬上限，精确大小写匹配）。
+     * 默认拒绝 setWebhook / deleteWebhook / getWebhookInfo / logOut / close / setMyCommands /
+     * 群管提权封禁与支付类等全部管理/生命周期方法。
+     */
+    public static final java.util.Set<String> ALLOWED_BOT_METHODS = java.util.Set.of(
+            // 基础信息与轮询拉取
+            METHOD_GET_ME,
+            METHOD_GET_UPDATES,
+            "getFile",
+            // 消息与媒体收消息与媒体收发发
+            METHOD_SEND_MESSAGE,
+            "sendPhoto",
+            "sendDocument",
+            "sendAudio",
+            "sendVideo",
+            "sendAnimation",
+            "sendVoice",
+            "sendMediaGroup",
+            "sendChatAction",
+            "forwardMessage",
+            "copyMessage",
+            // 消息编辑与回调互动
+            "editMessageText",
+            "editMessageCaption",
+            "editMessageReplyMarkup",
+            "deleteMessage",
+            "answerCallbackQuery",
+            // 只读会话信息查询
+            "getChat",
+            "getChatMember",
+            "getChatMemberCount"
+    );
 
     /** 目标聊天 ID 字段（Bot API） */
     public static final String FIELD_CHAT_ID = "chat_id";

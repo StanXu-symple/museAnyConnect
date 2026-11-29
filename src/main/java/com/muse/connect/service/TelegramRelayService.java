@@ -110,7 +110,7 @@ public class TelegramRelayService {
         if (replyToMessageId != null) {
             payload.put(TelegramRelayConstants.FIELD_REPLY_PARAMETERS, Map.of(TelegramRelayConstants.FIELD_MESSAGE_ID, replyToMessageId));
         }
-        return executeBotMethod(profile, TelegramRelayConstants.METHOD_SEND_MESSAGE, payload);
+        return executeBotMethod(profile, TelegramRelayConstants.METHOD_SEND_MESSAGE, payload, true);
     }
 
     /**
@@ -128,15 +128,15 @@ public class TelegramRelayService {
         if (timeoutSeconds != null) {
             payload.put(TelegramRelayConstants.FIELD_TIMEOUT, Math.max(0, Math.min(timeoutSeconds, 30)));
         }
-        return executeBotMethod(profile, TelegramRelayConstants.METHOD_GET_UPDATES, payload);
+        return executeBotMethod(profile, TelegramRelayConstants.METHOD_GET_UPDATES, payload, true);
     }
 
     /**
-     * 透传调用任意 Bot API 方法（仅 BOT_TOKEN 模式）。
+     * 调用白名单内的 Bot API 业务方法（仅 BOT_TOKEN 模式；受全局安全业务白名单与 Profile 子集白名单双重约束）。
      */
     public RelayResponse callMethod(String profileId, String method, Map<String, Object> payload) {
         ConnectorProfile profile = requireBotProfile(profileId);
-        return executeBotMethod(profile, method, payload);
+        return executeBotMethod(profile, method, payload, true);
     }
 
     // =========================================================================
@@ -437,7 +437,7 @@ public class TelegramRelayService {
             Map<String, Object> payload = buildUserBridgePayload(profile.getConfig());
             return executeUserBridge(profile, TelegramRelayConstants.BRIDGE_PATH_ME, TelegramRelayConstants.ACTION_USER_ME, payload);
         }
-        return executeBotMethod(profile, TelegramRelayConstants.METHOD_GET_ME, Map.of());
+        return executeBotMethod(profile, TelegramRelayConstants.METHOD_GET_ME, Map.of(), false);
     }
 
     // =========================================================================
@@ -576,11 +576,18 @@ public class TelegramRelayService {
         return headers;
     }
 
-    private RelayResponse executeBotMethod(ConnectorProfile profile, String method, Map<String, Object> payload) {
+    private RelayResponse executeBotMethod(
+            ConnectorProfile profile,
+            String method,
+            Map<String, Object> payload,
+            boolean enforceProfileMethods
+    ) {
         long start = System.currentTimeMillis();
         ConnectorConfig cfg = profile.getConfig();
+        // 先校验全局安全业务方法白名单与可选 Profile 子集白名单（禁止 setWebhook / logOut 等管理类方法）
+        String safeMethod = targetPolicy.validateTelegramBotMethod(cfg, method, enforceProfileMethods);
         // 强制固定走官方 https://api.telegram.org，杜绝自定义 API Base URL 导致的 SSRF 与 Bot Token 泄露
-        URI uri = targetPolicy.buildTelegramBotUri(cfg.getBotToken(), method);
+        URI uri = targetPolicy.buildTelegramBotUri(cfg.getBotToken(), safeMethod);
 
         try {
             String jsonBody = objectMapper.writeValueAsString(payload != null ? payload : Map.of());
@@ -605,7 +612,7 @@ public class TelegramRelayService {
 
             activityBuffer.record(
                     profile.getId(), ConnectorType.TELEGRAM,
-                    method, apiOk, resp.statusCode(), durationMs,
+                    safeMethod, apiOk, resp.statusCode(), durationMs,
                     apiOk ? HttpConstants.SUMMARY_OK : (HttpConstants.SUMMARY_HTTP_PREFIX + resp.statusCode())
             );
             return apiOk
@@ -617,7 +624,7 @@ public class TelegramRelayService {
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - start;
             String detail = formatExceptionDetail(ex);
-            activityBuffer.record(profile.getId(), ConnectorType.TELEGRAM, method, false, 502, durationMs, detail);
+            activityBuffer.record(profile.getId(), ConnectorType.TELEGRAM, safeMethod, false, 502, durationMs, detail);
             return RelayResponse.fail(profile.getId(), ConnectorType.TELEGRAM, 502, durationMs,
                     ExceptionMessageConstants.TELEGRAM_RELAY_FAILED_PREFIX + detail, null);
         }
