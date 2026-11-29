@@ -149,15 +149,17 @@ class AdminAuthIntegrationTest {
         String csrfToken = extractCsrfToken(homeResult.getResponse().getContentAsString());
         assertThat(csrfToken).isNotBlank();
 
-        // 7. 未携带 CSRF 令牌的 Web 写操作 POST 返回 403；携带后成功执行
+        // 7. 未携带 CSRF 令牌的 Web 写操作 POST 返回 403；默认配置 allowRawExport=false 时携带 CSRF 导出明文同样被拒绝（403）
         mockMvc.perform(post("/connectors/export").cookie(sessionCookie))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(post("/connectors/export")
                         .cookie(sessionCookie)
                         .param("_csrf", csrfToken))
-                .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/connectors/export").cookie(sessionCookie))
+                .andExpect(status().isForbidden());
 
         // 8. 已认证会话调用 /api/** 写操作 POST 时必须附带 X-CSRF-Token 请求头
         String payload = """

@@ -273,9 +273,19 @@ public class WebConsoleController {
     }
 
     @PostMapping(RouteConstants.WEB_CONNECTORS_EXPORT)
-    public ResponseEntity<List<ConnectorProfile>> exportFromConsole() {
+    public ResponseEntity<?> exportFromConsole() {
         if (!adminAuthService.isAllowRawExport()) {
-            throw new ConnectorException(HttpStatus.FORBIDDEN, ExceptionMessageConstants.WEB_RAW_EXPORT_DISABLED);
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .header(HttpHeaders.CACHE_CONTROL, SecurityConstants.VALUE_NO_STORE)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(RelayResponse.fail(
+                            null,
+                            null,
+                            HttpStatus.FORBIDDEN.value(),
+                            0L,
+                            ExceptionMessageConstants.WEB_RAW_EXPORT_DISABLED,
+                            null
+                    ));
         }
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, HttpConstants.CONTENT_DISPOSITION_EXPORT_JSON)

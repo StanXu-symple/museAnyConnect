@@ -19,6 +19,15 @@ public final class LogMessageConstants {
     /** 启动时加载已有初始化凭据文件提示 */
     public static final String INIT_CREDENTIALS_LOADED_INFO =
             "Loaded persisted bootstrap credentials from '{}'.";
+    /** 首次启动自动生成配置主加密密钥提示 */
+    public static final String MASTER_KEY_GENERATED_INFO =
+            "Generated AES-256-GCM connector config master key at '{}' (0600). Back up this file together with SQLite volume.";
+    /** 启动时加载已有配置主加密密钥提示 */
+    public static final String MASTER_KEY_LOADED_INFO =
+            "Loaded persisted AES-256-GCM connector config master key from '{}'.";
+    /** 自动将旧版明文连接器配置迁移为 AES-256-GCM 密文日志 */
+    public static final String CONFIG_PLAINTEXT_MIGRATED_INFO =
+            "Encrypted {} legacy plaintext connector config record(s) in SQLite using AES-256-GCM.";
     /** 管理员登录失败过多触发 IP 临时锁定 */
     public static final String AUTH_IP_LOCKED_WARN =
             "Admin login temporarily locked for IP '{}' after {} failed attempts.";

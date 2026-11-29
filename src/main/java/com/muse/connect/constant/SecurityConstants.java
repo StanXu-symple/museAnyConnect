@@ -23,6 +23,19 @@ public final class SecurityConstants {
     public static final String POSIX_PERM_DIR_OWNER_ONLY = "rwx------";
     /** 初始化凭据文件 POSIX 权限（仅属主可读写） */
     public static final String POSIX_PERM_FILE_OWNER_ONLY = "rw-------";
+    /** 连接器配置加密算法名称 */
+    public static final String CONFIG_CRYPTO_KEY_ALGORITHM = "AES";
+    /** 连接器配置认证加密变换（AES-256-GCM） */
+    public static final String CONFIG_CRYPTO_CIPHER = "AES/GCM/NoPadding";
+    /** 连接器配置密文版本前缀 */
+    public static final String CONFIG_CRYPTO_PREFIX = "enc:v1:";
+    /** 连接器配置密文字段分隔符 */
+    public static final String CONFIG_CRYPTO_DELIMITER = ":";
+    /** 主加密密钥文件头部说明 */
+    public static final String MASTER_KEY_HEADER = """
+            # MuseAnyConnect 连接器配置主加密密钥（AES-256-GCM，保存在持久化数据卷 data/init/master.key）
+            # 警告：请妥善备份并仅保留 0600 权限，切勿随意删除或修改；若丢失将无法解密 SQLite 中已加密的连接器凭据。
+            """;
     /** 初始化凭据配置文件中文头部说明 */
     public static final String INIT_CREDENTIALS_HEADER = """
             # MuseAnyConnect 初始化凭据文件（保存在持久化数据卷 data/init 目录下）

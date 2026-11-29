@@ -36,6 +36,12 @@ public final class StorageConstants {
     public static final String INIT_SUBDIR = "init";
     /** 初始化凭据配置文件名 */
     public static final String INIT_CREDENTIALS_FILENAME = "credentials.properties";
+    /** 连接器配置主加密密钥文件名（32 字节 AES-256 密钥） */
+    public static final String INIT_MASTER_KEY_FILENAME = "master.key";
+    /** SQLite WAL 附属文件后缀 */
+    public static final String SQLITE_WAL_SUFFIX = "-wal";
+    /** SQLite SHM 附属文件后缀 */
+    public static final String SQLITE_SHM_SUFFIX = "-shm";
 
     // =========================================================================
     // 2. SQLite JDBC URL 解析常量

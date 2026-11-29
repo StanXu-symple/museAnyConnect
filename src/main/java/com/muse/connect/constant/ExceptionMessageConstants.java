@@ -75,6 +75,14 @@ public final class ExceptionMessageConstants {
     /** 已有初始化凭据文件缺少管理员密码提示前缀 */
     public static final String INIT_CREDENTIALS_PASSWORD_MISSING_PREFIX =
             "Bootstrap credentials file is missing non-blank admin.password: ";
+    /** 主加密密钥文件读写失败前缀 */
+    public static final String MASTER_KEY_IO_FAILED_PREFIX = "Failed to initialize or read config master key file: ";
+    /** 主加密密钥格式或长度非法提示前缀 */
+    public static final String MASTER_KEY_INVALID_PREFIX = "Invalid AES-256 master key in file: ";
+    /** 连接器配置加密失败前缀 */
+    public static final String CONFIG_ENCRYPT_FAILED_PREFIX = "Failed to encrypt connector config for id=";
+    /** 连接器配置解密失败前缀 */
+    public static final String CONFIG_DECRYPT_FAILED_PREFIX = "Failed to decrypt connector config for id=";
     /** 密码为空异常 */
     public static final String AUTH_PASSWORD_BLANK = "Password must not be blank";
     /** PBKDF2 迭代次数下限提示前缀 */

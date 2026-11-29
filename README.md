@@ -65,11 +65,12 @@ museAnyConnect/
    ```text
    data/
    ├── init/
-   │   └── credentials.properties   # 首次启动自动生成的管理员密码与初始中转 API Key（0600 权限，重启自动复用）
+   │   ├── credentials.properties   # 首次启动自动生成的管理员密码与初始中转 API Key（0600 权限，重启自动复用）
+   │   └── master.key               # 首次启动自动生成的 AES-256-GCM 主加密密钥（0600 权限，用于加密 SQLite config_json）
    ├── sqlite/
-   │   └── muse-connect.db          # SQLite 单文件数据库（WAL 模式）
+   │   └── muse-connect.db          # SQLite 单文件数据库（WAL 模式，目录 0700 / 文件 0600）
    └── logs/
-       └── muse-any-connect.log     # 滚动应用日志（单文件 10MB，保留 7 天，总上限 100MB）
+       └── muse-any-connect.log     # 滚动应用日志（单文件 10MB，保留 7 天，总上限 100MB，目录 0700 / 文件 0600）
    ```
 3. **SQLite 参数调优**：
    ```text
@@ -121,7 +122,7 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
 | `muse.auth.session-ttl-minutes` | `MUSE_AUTH_SESSION_TTL_MINUTES` | `720` | 管理员登录会话有效期（分钟，默认 12 小时） |
 | `muse.auth.max-failed-attempts` | `MUSE_AUTH_MAX_FAILED_ATTEMPTS` | `5` | 单个 IP 连续登录失败触发锁定的阈值 |
 | `muse.auth.lockout-minutes` | `MUSE_AUTH_LOCKOUT_MINUTES` | `15` | 触发防爆破锁定后的冷却时间（分钟） |
-| `muse.auth.allow-raw-export` | `MUSE_ALLOW_RAW_EXPORT` | `true` | 是否允许导出含明文凭据的连接器 JSON（生产可设为 `false` 禁用） |
+| `muse.auth.allow-raw-export` | `MUSE_ALLOW_RAW_EXPORT` | `false` | 默认禁止导出含明文凭据的连接器 JSON；仅在临时迁移备份时显式设为 `true` 开启 |
 | `muse.security.allowed-cidrs` | `MUSE_API_ALLOWED_CIDRS` | `""` | 可选：全局 API 来源 IP / CIDR 白名单（逗号分隔，支持 IPv4/IPv6，如 `127.0.0.1/32,100.64.0.0/10`） |
 | `muse.security.trusted-proxies` | `MUSE_TRUSTED_PROXIES` | `""` | 可选：受信任反向代理 IP / CIDR 列表；仅直连对端命中时才解析 `X-Forwarded-For` / `X-Forwarded-Proto`，防止伪造转发头绕过限流与白名单 |
 | `muse.security.rate-limit-rpm` | `MUSE_API_RATE_LIMIT_RPM` | `120` | API 密钥默认每分钟请求上限（RPM，基于 JVM 有界令牌桶） |
@@ -143,7 +144,8 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
   - 标注了数据面 `@ApiAccess(scope = ..., profileIdParam = ...)` 的中转与只读接口（`/api/relay/**`、`/api/ai/**`、只读 `GET /api/connectors`、`GET /api/connectors/{id}`、`POST /api/connectors/{id}/test`、`GET /api/stats`）通过控制台 `/api-keys` 签发的托管 API Key（格式 `mk_<id>_<secret>`）鉴权，支持细粒度 **Scope**（`relay:x`、`relay:telegram`、`relay:ssh`、`connectors:read`、`ai:docs`）、**连接器 Profile 级绑定**、**单密钥/全局 IP CIDR 白名单**、**过期时间**、**平滑轮换（双密钥宽限期）**与**即时吊销**。
 - **零硬编码凭据与数据卷自动初始化**：
   - 彻底移除 `123456` / `123456789` 等硬编码弱默认凭据，也不再通过环境变量写入明文密码或 API Key；
-  - 首次启动时由程序自动生成高熵随机管理员密码（24 位）与初始中转 API Key（`mk_init_...`），持久化至数据卷 `data/init/credentials.properties`（POSIX 权限 `0600`，且不输出明文到日志文件）；重启时自动读取并复用该文件；
+  - 首次启动时由程序自动生成高熵随机管理员密码（24 位）、初始中转 API Key（`mk_init_...`）与独立 AES-256-GCM 主加密密钥（`data/init/master.key`），持久化至数据卷 `data/init/`（目录 `0700` / 文件 `0600`，且不输出明文到日志文件）；重启时自动读取并复用；
+  - **连接器配置静态加密与数据卷权限收紧**：SQLite `connector_profile.config_json` 在落盘前自动经 AES-256-GCM 加密（按条随机 96-bit IV + 绑定 `profileId` 作为 AAD，兼容并自动加密升级旧版明文记录）；容器启用 `umask 077`，且应用启动期自动将 `data/`、`init/`、`sqlite/`、`logs/` 收紧为 `0700`，将数据库主文件、WAL/SHM 与日志文件收紧为 `0600`；明文导出开关 `MUSE_ALLOW_RAW_EXPORT` 默认关闭（`false`）；
   - 管理员密码在启动期读取后立即在内存派生为 PBKDF2-HMAC-SHA256 摘要并清除明文；托管 API Key 仅在 SQLite 存储随机盐 + SHA-256 摘要（明文仅签发/轮换时展示一次）；
   - 内置独立分桶的按 IP 防爆破锁定（`/login` 与 `/api/**` 独立计数）与纯 JDK 有界内存令牌桶限流（返回 `429` 与 `Retry-After` / `X-RateLimit-*`）；
   - 关闭框架自动信任 `X-Forwarded-*`（`server.forward-headers-strategy: none`），仅在直连对端命中 `MUSE_TRUSTED_PROXIES` 时才采信转发头；
@@ -403,4 +405,4 @@ public class MyController {
 
 1. 首次启动后请妥善保管挂载数据卷中的 `data/init/credentials.properties`（仅宿主机管理员可读），公网部署时配合 HTTPS / 内网网关（如 Tailscale、Nginx TLS + `MUSE_TRUSTED_PROXIES`）使用，并推荐在控制台 `/api-keys` 按业务签发最小权限托管密钥。
 2. 建议为 SSH 连接配置最小权限专用系统账号，并利用 `allowedCommandPrefixes` 限制可执行命令范围。
-3. 控制台界面与普通查询接口默认脱敏密钥（`****`）；如需彻底禁止导出明文凭据，可将环境变量 `MUSE_ALLOW_RAW_EXPORT` 设为 `false`。
+3. 控制台界面与普通查询接口默认脱敏密钥（`****`），且明文导出默认关闭（`MUSE_ALLOW_RAW_EXPORT=false`）；仅在需要迁移备份时临时设为 `true`，完成后请及时关闭。请同时妥善备份 `data/init/master.key` 与 `data/sqlite/muse-connect.db`。

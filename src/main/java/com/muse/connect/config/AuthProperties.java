@@ -17,7 +17,8 @@ public class AuthProperties {
     private int maxFailedAttempts = 5;
     private int lockoutMinutes = 15;
     private int maxSessions = 64;
-    private boolean allowRawExport = true;
+    /** 默认禁止明文导出连接器凭据，需显式开启 MUSE_ALLOW_RAW_EXPORT=true */
+    private boolean allowRawExport = false;
 
     public String getUsername() {
         return username;

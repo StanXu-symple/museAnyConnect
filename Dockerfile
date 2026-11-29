@@ -36,7 +36,7 @@ WORKDIR /app
 RUN groupadd --system --gid 10001 muse \
     && useradd --system --uid 10001 --gid 10001 --home-dir /app --shell /usr/sbin/nologin muse \
     && mkdir -p /data/init /data/sqlite /data/logs \
-    && chmod 700 /data/init \
+    && chmod 700 /data /data/init /data/sqlite /data/logs \
     && chown -R muse:muse /app /data
 
 COPY --from=java-builder --chown=muse:muse /build/app.jar /app/app.jar
