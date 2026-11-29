@@ -9,6 +9,7 @@ import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
 import com.muse.connect.model.RelayResponse;
 import com.muse.connect.repository.RelayActivityBuffer;
+import com.muse.connect.security.OutboundTargetPolicy;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
@@ -178,30 +179,35 @@ class XClientTransactionIdProviderTest {
 
             ObjectMapper mapper = new ObjectMapper();
             AppProperties props = new AppProperties();
-            HttpClientFactory factory = new HttpClientFactory();
-            RelayActivityBuffer buffer = new RelayActivityBuffer(props);
-            XClientTransactionIdProvider provider = new XClientTransactionIdProvider(mapper);
-            XRelayService relayService = new XRelayService(null, factory, props, mapper, buffer, provider);
+            OutboundTargetPolicy policy = new OutboundTargetPolicy(props);
+            policy.setTestLoopbackBaseUri(URI.create(baseUrl));
+            HttpClientFactory factory = new HttpClientFactory(policy);
+            try {
+                RelayActivityBuffer buffer = new RelayActivityBuffer(props);
+                XClientTransactionIdProvider provider = new XClientTransactionIdProvider(mapper, factory, policy);
+                XRelayService relayService = new XRelayService(null, factory, props, mapper, buffer, provider, policy);
 
-            ConnectorProfile profile = new ConnectorProfile();
-            profile.setId("x-tid-test");
-            profile.setName("TID Test");
-            profile.setType(ConnectorType.X);
-            profile.setAuthMode(AuthMode.COOKIE_AUTH);
-            profile.setEnabled(true);
-            ConnectorConfig cfg = new ConnectorConfig();
-            cfg.setApiBaseUrl(baseUrl);
-            cfg.setAuthToken("mock-auth-token");
-            cfg.setCt0("mock-ct0");
-            profile.setConfig(cfg);
+                ConnectorProfile profile = new ConnectorProfile();
+                profile.setId("x-tid-test");
+                profile.setName("TID Test");
+                profile.setType(ConnectorType.X);
+                profile.setAuthMode(AuthMode.COOKIE_AUTH);
+                profile.setEnabled(true);
+                ConnectorConfig cfg = new ConnectorConfig();
+                cfg.setAuthToken("mock-auth-token");
+                cfg.setCt0("mock-ct0");
+                profile.setConfig(cfg);
 
-            RelayResponse response = relayService.test(profile);
-            assertThat(response.success()).isTrue();
-            assertThat(response.statusCode()).isEqualTo(200);
-            assertThat(response.data().toString()).contains("verified_cookie_user");
-            assertThat(lastTid.get()).isNotBlank();
-            assertThat(settingsCalls.get()).isEqualTo(2);
-            assertThat(bootstrapCount.get()).isEqualTo(2);
+                RelayResponse response = relayService.test(profile);
+                assertThat(response.success()).isTrue();
+                assertThat(response.statusCode()).isEqualTo(200);
+                assertThat(response.data().toString()).contains("verified_cookie_user");
+                assertThat(lastTid.get()).isNotBlank();
+                assertThat(settingsCalls.get()).isEqualTo(2);
+                assertThat(bootstrapCount.get()).isEqualTo(2);
+            } finally {
+                factory.destroy();
+            }
         } finally {
             server.stop(0);
         }
@@ -295,39 +301,44 @@ class XClientTransactionIdProviderTest {
 
             ObjectMapper mapper = new ObjectMapper();
             AppProperties props = new AppProperties();
-            HttpClientFactory factory = new HttpClientFactory();
-            RelayActivityBuffer buffer = new RelayActivityBuffer(props);
-            XClientTransactionIdProvider provider = new XClientTransactionIdProvider(mapper);
+            OutboundTargetPolicy policy = new OutboundTargetPolicy(props);
+            policy.setTestLoopbackBaseUri(URI.create(baseUrl));
+            HttpClientFactory factory = new HttpClientFactory(policy);
+            try {
+                RelayActivityBuffer buffer = new RelayActivityBuffer(props);
+                XClientTransactionIdProvider provider = new XClientTransactionIdProvider(mapper, factory, policy);
 
-            ConnectorProfile profile = new ConnectorProfile();
-            profile.setId("x-dyn-create");
-            profile.setName("Dynamic Create");
-            profile.setType(ConnectorType.X);
-            profile.setAuthMode(AuthMode.COOKIE_AUTH);
-            profile.setEnabled(true);
-            ConnectorConfig cfg = new ConnectorConfig();
-            cfg.setApiBaseUrl(baseUrl);
-            cfg.setAuthToken("mock-auth-token");
-            cfg.setCt0("mock-ct0");
-            profile.setConfig(cfg);
+                ConnectorProfile profile = new ConnectorProfile();
+                profile.setId("x-dyn-create");
+                profile.setName("Dynamic Create");
+                profile.setType(ConnectorType.X);
+                profile.setAuthMode(AuthMode.COOKIE_AUTH);
+                profile.setEnabled(true);
+                ConnectorConfig cfg = new ConnectorConfig();
+                cfg.setAuthToken("mock-auth-token");
+                cfg.setCt0("mock-ct0");
+                profile.setConfig(cfg);
 
-            ConnectorService stubService = new ConnectorService(null, buffer, null, null, null) {
-                @Override
-                public ConnectorProfile getEnabledProfile(String id, ConnectorType expectedType) {
-                    return profile;
-                }
-            };
-            XRelayService relayService = new XRelayService(stubService, factory, props, mapper, buffer, provider);
+                ConnectorService stubService = new ConnectorService(null, buffer, null, null, null, policy) {
+                    @Override
+                    public ConnectorProfile getEnabledProfile(String id, ConnectorType expectedType) {
+                        return profile;
+                    }
+                };
+                XRelayService relayService = new XRelayService(stubService, factory, props, mapper, buffer, provider, policy);
 
-            RelayResponse response = relayService.postTweet("x-dyn-create", "Hello rotated CreateTweet!", null);
-            assertThat(response.success()).isTrue();
-            assertThat(response.statusCode()).isEqualTo(200);
-            assertThat(response.data().toString()).contains("2026999");
-            assertThat(receivedCreateTid.get()).isNotBlank();
-            assertThat(receivedCreateBody.get())
-                    .contains("\"queryId\":\"rotatedCreateId002\"")
-                    .contains("\"brand_new_future_switch_enabled\":false");
-            assertThat(mainJsFetches.get()).isEqualTo(2);
+                RelayResponse response = relayService.postTweet("x-dyn-create", "Hello rotated CreateTweet!", null);
+                assertThat(response.success()).isTrue();
+                assertThat(response.statusCode()).isEqualTo(200);
+                assertThat(response.data().toString()).contains("2026999");
+                assertThat(receivedCreateTid.get()).isNotBlank();
+                assertThat(receivedCreateBody.get())
+                        .contains("\"queryId\":\"rotatedCreateId002\"")
+                        .contains("\"brand_new_future_switch_enabled\":false");
+                assertThat(mainJsFetches.get()).isEqualTo(2);
+            } finally {
+                factory.destroy();
+            }
         } finally {
             server.stop(0);
         }

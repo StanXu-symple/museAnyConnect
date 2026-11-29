@@ -90,6 +90,28 @@ public final class TelegramRelayConstants {
     /** 桥接接口：轮询二维码扫码状态或提交 2FA 密码 */
     public static final String BRIDGE_PATH_AUTH_QR_POLL = "/bridge/auth/qr/poll";
 
+    /** 侧车允许访问的固定路径白名单（钉死路径，禁止任意路径拼接） */
+    public static final java.util.Set<String> ALLOWED_BRIDGE_PATHS = java.util.Set.of(
+            BRIDGE_PATH_ME,
+            BRIDGE_PATH_DIALOGS,
+            BRIDGE_PATH_HISTORY,
+            BRIDGE_PATH_SEARCH,
+            BRIDGE_PATH_SEND,
+            BRIDGE_PATH_EDIT,
+            BRIDGE_PATH_DELETE,
+            BRIDGE_PATH_FORWARD,
+            BRIDGE_PATH_READ,
+            BRIDGE_PATH_RESOLVE,
+            BRIDGE_PATH_AUTH_START,
+            BRIDGE_PATH_AUTH_VERIFY,
+            BRIDGE_PATH_AUTH_QR_START,
+            BRIDGE_PATH_AUTH_QR_POLL
+    );
+    /** 侧车唯一允许绑定的本机回环 IP 字面量 */
+    public static final String BRIDGE_PINNED_LOOPBACK_HOST = "127.0.0.1";
+    /** Telegram 官方 Bot API 主机名 */
+    public static final String HOST_API_TELEGRAM = "api.telegram.org";
+
     /** 桥接活动流水动作名称 */
     public static final String ACTION_USER_ME = "user.me";
     public static final String ACTION_USER_DIALOGS = "user.dialogs";

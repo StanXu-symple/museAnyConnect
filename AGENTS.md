@@ -3,8 +3,9 @@
 本文档定义 `museAnyConnect` 项目的全局技术约束、编码规范与架构原则，所有贡献者及 AI 助手在修改或扩展本项目时必须遵守。
 
 ## 1. 技术栈约束
-- **Java 版本**：JDK 17（可使用 `record`、`switch` 表达式、文本块、原生 `java.net.http.HttpClient`）。
+- **Java 版本**：JDK 17（可使用 `record`、`switch` 表达式、文本块）。
 - **Spring Boot**：3.5.x（Maven 构建）。
+- **出站 HTTP 引擎**：Apache HttpClient 5（`org.apache.httpcomponents.client5:httpclient5`），强制禁用自动重定向（`disableRedirectHandling()`）与默认 Cookie/认证缓存，并通过自定义 `DnsResolver`（`SafeDnsResolver`）与 `OutboundTargetPolicy` 实现公网官方 HTTPS 强约束（X / Telegram Bot）及本机 `127.0.0.1` 固定端口+固定 `/bridge/*` 路径侧车通道，根治 SSRF 与 DNS Rebinding。
 - **数据库**：SQLite 轻量级嵌入式文件数据库（`org.xerial:sqlite-jdbc`，WAL 模式，默认路径 `${MUSE_DATA_DIR}/sqlite/muse-connect.db`），仅使用 `spring-boot-starter-jdbc`（`JdbcTemplate`），**禁止引入 JPA / Hibernate / MyBatis**，以保持极低的内存占用与启动开销。
 - **数据卷与日志**：统一挂载 `/data`（本地默认 `./data`），内部包含 `init/`（首次启动自动生成的初始化凭据文件 `credentials.properties`，0600 权限，严禁使用硬编码或环境变量兜底密码）、`sqlite/`（数据库文件）与 `logs/`（滚动日志文件）。
 - **前端**：Thymeleaf + 原生 HTML/CSS/JS，**禁止引入前端打包工具链（Node/Webpack/Vite）**。

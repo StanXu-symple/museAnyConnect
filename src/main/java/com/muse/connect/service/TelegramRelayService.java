@@ -5,9 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.muse.connect.config.AppProperties;
 import com.muse.connect.config.HttpClientFactory;
+import com.muse.connect.config.HttpClientFactory.OutboundHttpResponse;
 import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.HttpConstants;
-import com.muse.connect.constant.RouteConstants;
 import com.muse.connect.constant.TelegramRelayConstants;
 import com.muse.connect.model.AuthMode;
 import com.muse.connect.model.ConnectorConfig;
@@ -15,26 +15,25 @@ import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
 import com.muse.connect.model.RelayResponse;
 import com.muse.connect.repository.RelayActivityBuffer;
+import com.muse.connect.security.OutboundTargetPolicy;
+import org.apache.hc.client5.http.ConnectTimeoutException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
 import java.nio.channels.UnresolvedAddressException;
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
  * Telegram 中转核心服务。
- * 同时支持传统 Bot API（BOT_TOKEN）与基于 gotd/td 侧车服务的个人账号 MTProto 全能力（USER_SESSION）。
+ * 同时支持传统 Bot API（BOT_TOKEN，仅限官方 https://api.telegram.org）
+ * 与基于 gotd/td 侧车服务的个人账号 MTProto 全能力（USER_SESSION，仅限本机 127.0.0.1 固定端口与路径白名单）。
  */
 @Service
 public class TelegramRelayService {
@@ -46,19 +45,22 @@ public class TelegramRelayService {
     private final AppProperties properties;
     private final ObjectMapper objectMapper;
     private final RelayActivityBuffer activityBuffer;
+    private final OutboundTargetPolicy targetPolicy;
 
     public TelegramRelayService(
             ConnectorService connectorService,
             HttpClientFactory httpClientFactory,
             AppProperties properties,
             ObjectMapper objectMapper,
-            RelayActivityBuffer activityBuffer
+            RelayActivityBuffer activityBuffer,
+            OutboundTargetPolicy targetPolicy
     ) {
         this.connectorService = connectorService;
         this.httpClientFactory = httpClientFactory;
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.activityBuffer = activityBuffer;
+        this.targetPolicy = targetPolicy;
     }
 
     /**
@@ -326,12 +328,14 @@ public class TelegramRelayService {
         payload.put(TelegramRelayConstants.BRIDGE_FIELD_API_HASH, apiHash.trim());
         payload.put(TelegramRelayConstants.BRIDGE_FIELD_PHONE, phone.trim());
         if (StringUtils.hasText(proxyHost)) {
+            targetPolicy.validateProxyHost(proxyHost);
             payload.put(TelegramRelayConstants.BRIDGE_FIELD_PROXY_HOST, proxyHost.trim());
         }
         if (proxyPort != null && proxyPort > 0) {
             payload.put(TelegramRelayConstants.BRIDGE_FIELD_PROXY_PORT, proxyPort);
         }
-        return invokeRawBridge(resolveBridgeUrl(bridgeUrl), resolveBridgeToken(bridgeToken), TelegramRelayConstants.BRIDGE_PATH_AUTH_START, payload);
+        URI uri = targetPolicy.resolvePinnedBridgeUri(TelegramRelayConstants.BRIDGE_PATH_AUTH_START, bridgeUrl);
+        return invokeRawBridge(uri, resolveBridgeToken(bridgeToken), payload);
     }
 
     /**
@@ -355,7 +359,8 @@ public class TelegramRelayService {
         if (StringUtils.hasText(password)) {
             payload.put(TelegramRelayConstants.BRIDGE_FIELD_PASSWORD, password);
         }
-        return invokeRawBridge(resolveBridgeUrl(bridgeUrl), resolveBridgeToken(bridgeToken), TelegramRelayConstants.BRIDGE_PATH_AUTH_VERIFY, payload);
+        URI uri = targetPolicy.resolvePinnedBridgeUri(TelegramRelayConstants.BRIDGE_PATH_AUTH_VERIFY, bridgeUrl);
+        return invokeRawBridge(uri, resolveBridgeToken(bridgeToken), payload);
     }
 
     /**
@@ -376,12 +381,14 @@ public class TelegramRelayService {
         payload.put(TelegramRelayConstants.BRIDGE_FIELD_API_ID, apiId);
         payload.put(TelegramRelayConstants.BRIDGE_FIELD_API_HASH, apiHash.trim());
         if (StringUtils.hasText(proxyHost)) {
+            targetPolicy.validateProxyHost(proxyHost);
             payload.put(TelegramRelayConstants.BRIDGE_FIELD_PROXY_HOST, proxyHost.trim());
         }
         if (proxyPort != null && proxyPort > 0) {
             payload.put(TelegramRelayConstants.BRIDGE_FIELD_PROXY_PORT, proxyPort);
         }
-        Object resp = invokeRawBridge(resolveBridgeUrl(bridgeUrl), resolveBridgeToken(bridgeToken), TelegramRelayConstants.BRIDGE_PATH_AUTH_QR_START, payload);
+        URI uri = targetPolicy.resolvePinnedBridgeUri(TelegramRelayConstants.BRIDGE_PATH_AUTH_QR_START, bridgeUrl);
+        Object resp = invokeRawBridge(uri, resolveBridgeToken(bridgeToken), payload);
         return attachQrSvgIfPresent(resp);
     }
 
@@ -402,7 +409,8 @@ public class TelegramRelayService {
         if (StringUtils.hasText(password)) {
             payload.put(TelegramRelayConstants.BRIDGE_FIELD_PASSWORD, password);
         }
-        Object resp = invokeRawBridge(resolveBridgeUrl(bridgeUrl), resolveBridgeToken(bridgeToken), TelegramRelayConstants.BRIDGE_PATH_AUTH_QR_POLL, payload);
+        URI uri = targetPolicy.resolvePinnedBridgeUri(TelegramRelayConstants.BRIDGE_PATH_AUTH_QR_POLL, bridgeUrl);
+        Object resp = invokeRawBridge(uri, resolveBridgeToken(bridgeToken), payload);
         return attachQrSvgIfPresent(resp);
     }
 
@@ -479,37 +487,13 @@ public class TelegramRelayService {
         return payload;
     }
 
-    private String resolveBridgeUrl(String overrideUrl) {
-        String raw = StringUtils.hasText(overrideUrl) ? overrideUrl.trim() : properties.getTelegramBridgeUrl();
-        String normalized = raw.replaceAll(HttpConstants.TRAILING_SLASH_REGEX, RouteConstants.EMPTY);
-        try {
-            URI uri = URI.create(normalized);
-            String scheme = uri.getScheme();
-            boolean validScheme = HttpConstants.SCHEME_HTTP.equalsIgnoreCase(scheme)
-                    || HttpConstants.SCHEME_HTTPS.equalsIgnoreCase(scheme);
-            if (!validScheme || !StringUtils.hasText(uri.getHost())) {
-                throw new ConnectorException(
-                        HttpStatus.BAD_REQUEST,
-                        String.format(ExceptionMessageConstants.TELEGRAM_BRIDGE_URL_INVALID_FMT, raw)
-                );
-            }
-            return normalized;
-        } catch (ConnectorException ex) {
-            throw ex;
-        } catch (IllegalArgumentException ex) {
-            throw new ConnectorException(
-                    HttpStatus.BAD_REQUEST,
-                    String.format(ExceptionMessageConstants.TELEGRAM_BRIDGE_URL_INVALID_FMT, raw)
-            );
-        }
-    }
-
     private String resolveBridgeToken(String overrideToken) {
         return StringUtils.hasText(overrideToken) ? overrideToken.trim() : properties.getTelegramBridgeToken();
     }
 
     /**
-     * 调用 gotd/td 侧车服务，注意此处直连侧车地址，不将 Telegram 代理应用到本机/内网侧车 HTTP 请求上。
+     * 调用本机 gotd/td 侧车服务：仅允许直连服务端配置的 127.0.0.1 固定端口与 /bridge/* 路径白名单，
+     * 严禁自定义 bridgeUrl 覆盖，严禁跟随重定向，严禁走业务代理。
      */
     private RelayResponse executeUserBridge(
             ConnectorProfile profile,
@@ -519,27 +503,15 @@ public class TelegramRelayService {
     ) {
         long start = System.currentTimeMillis();
         ConnectorConfig cfg = profile.getConfig();
-        String baseUrl = resolveBridgeUrl(cfg.getApiBaseUrl());
+        URI uri = targetPolicy.resolvePinnedBridgeUri(bridgePath, cfg.getApiBaseUrl());
+        String baseUrl = uri.getScheme() + "://" + uri.getAuthority();
         String bridgeToken = resolveBridgeToken(cfg.getTelegramBridgeToken());
-        URI uri = URI.create(baseUrl + bridgePath);
 
         try {
             String jsonBody = objectMapper.writeValueAsString(payload);
             int timeoutMs = httpClientFactory.resolveTimeoutMs(cfg, Math.max(properties.getDefaultTimeoutMs(), 30000));
-            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
-                    .timeout(Duration.ofMillis(timeoutMs))
-                    .header(HttpConstants.HEADER_CONTENT_TYPE, HttpConstants.MIME_APPLICATION_JSON)
-                    .header(HttpConstants.HEADER_ACCEPT, HttpConstants.MIME_APPLICATION_JSON)
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody));
-            if (StringUtils.hasText(bridgeToken)) {
-                reqBuilder.header(TelegramRelayConstants.HEADER_BRIDGE_TOKEN, bridgeToken);
-            }
-
-            // 构造仅带超时设置的直连客户端配置，避免误走外部代理访问内网侧车
-            ConnectorConfig directCfg = new ConnectorConfig();
-            directCfg.setTimeoutMs(timeoutMs);
-            HttpClient client = httpClientFactory.getClient(directCfg, timeoutMs);
-            HttpResponse<String> resp = client.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            Map<String, String> headers = buildBridgeHeaders(bridgeToken);
+            OutboundHttpResponse resp = httpClientFactory.executeBridge(uri, headers, jsonBody, timeoutMs);
             long durationMs = System.currentTimeMillis() - start;
 
             Object parsed = parseJsonOrText(resp.body());
@@ -563,6 +535,8 @@ public class TelegramRelayService {
             return apiOk
                     ? RelayResponse.ok(profile.getId(), ConnectorType.TELEGRAM, resp.statusCode(), durationMs, parsed)
                     : RelayResponse.fail(profile.getId(), ConnectorType.TELEGRAM, resp.statusCode(), durationMs, errMsg, parsed);
+        } catch (ConnectorException ex) {
+            throw ex;
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - start;
             String errMsg = formatBridgeTransportError(baseUrl, ex);
@@ -571,23 +545,13 @@ public class TelegramRelayService {
         }
     }
 
-    private Object invokeRawBridge(String baseUrl, String bridgeToken, String path, Map<String, Object> payload) {
-        URI uri = URI.create(baseUrl + path);
+    private Object invokeRawBridge(URI uri, String bridgeToken, Map<String, Object> payload) {
+        String baseUrl = uri.getScheme() + "://" + uri.getAuthority();
         try {
             int timeoutMs = Math.max(properties.getDefaultTimeoutMs(), 45000);
             String jsonBody = objectMapper.writeValueAsString(payload);
-            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
-                    .timeout(Duration.ofMillis(timeoutMs))
-                    .header(HttpConstants.HEADER_CONTENT_TYPE, HttpConstants.MIME_APPLICATION_JSON)
-                    .header(HttpConstants.HEADER_ACCEPT, HttpConstants.MIME_APPLICATION_JSON)
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody));
-            if (StringUtils.hasText(bridgeToken)) {
-                reqBuilder.header(TelegramRelayConstants.HEADER_BRIDGE_TOKEN, bridgeToken);
-            }
-            ConnectorConfig directCfg = new ConnectorConfig();
-            directCfg.setTimeoutMs(timeoutMs);
-            HttpClient client = httpClientFactory.getClient(directCfg, timeoutMs);
-            HttpResponse<String> resp = client.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            Map<String, String> headers = buildBridgeHeaders(bridgeToken);
+            OutboundHttpResponse resp = httpClientFactory.executeBridge(uri, headers, jsonBody, timeoutMs);
             Object parsed = parseJsonOrText(resp.body());
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 String msg = (parsed instanceof JsonNode node && node.has(TelegramRelayConstants.FIELD_ERROR))
@@ -603,33 +567,34 @@ public class TelegramRelayService {
         }
     }
 
-    private RelayResponse executeBotMethod(ConnectorProfile profile, String method, Map<String, Object> payload) {
-        if (!StringUtils.hasText(method) || !method.matches(TelegramRelayConstants.METHOD_NAME_REGEX)) {
-            throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.TELEGRAM_INVALID_METHOD_NAME);
+    private Map<String, String> buildBridgeHeaders(String bridgeToken) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put(HttpConstants.HEADER_ACCEPT, HttpConstants.MIME_APPLICATION_JSON);
+        if (StringUtils.hasText(bridgeToken)) {
+            headers.put(TelegramRelayConstants.HEADER_BRIDGE_TOKEN, bridgeToken);
         }
+        return headers;
+    }
+
+    private RelayResponse executeBotMethod(ConnectorProfile profile, String method, Map<String, Object> payload) {
         long start = System.currentTimeMillis();
         ConnectorConfig cfg = profile.getConfig();
-        if (!StringUtils.hasText(cfg.getBotToken())) {
-            throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.TELEGRAM_BOT_TOKEN_MISSING);
-        }
-
-        String baseUrl = StringUtils.hasText(cfg.getApiBaseUrl())
-                ? cfg.getApiBaseUrl().replaceAll(HttpConstants.TRAILING_SLASH_REGEX, RouteConstants.EMPTY)
-                : DEFAULT_BASE_URL;
-        URI uri = URI.create(baseUrl + TelegramRelayConstants.BOT_PATH_PREFIX + cfg.getBotToken() + HttpConstants.SLASH + method);
+        // 强制固定走官方 https://api.telegram.org，杜绝自定义 API Base URL 导致的 SSRF 与 Bot Token 泄露
+        URI uri = targetPolicy.buildTelegramBotUri(cfg.getBotToken(), method);
 
         try {
             String jsonBody = objectMapper.writeValueAsString(payload != null ? payload : Map.of());
             int timeoutMs = httpClientFactory.resolveTimeoutMs(cfg, properties.getDefaultTimeoutMs());
-            HttpRequest request = HttpRequest.newBuilder(uri)
-                    .timeout(Duration.ofMillis(timeoutMs))
-                    .header(HttpConstants.HEADER_CONTENT_TYPE, HttpConstants.MIME_APPLICATION_JSON)
-                    .header(HttpConstants.HEADER_ACCEPT, HttpConstants.MIME_APPLICATION_JSON)
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
-                    .build();
-
-            HttpClient client = httpClientFactory.getClient(cfg, properties.getDefaultTimeoutMs());
-            HttpResponse<String> resp = client.send(request, HttpResponse.BodyHandlers.ofString());
+            Map<String, String> headers = Map.of(HttpConstants.HEADER_ACCEPT, HttpConstants.MIME_APPLICATION_JSON);
+            OutboundHttpResponse resp = httpClientFactory.executePublic(
+                    cfg,
+                    HttpConstants.METHOD_POST,
+                    uri,
+                    headers,
+                    jsonBody,
+                    HttpConstants.MIME_APPLICATION_JSON,
+                    timeoutMs
+            );
             long durationMs = System.currentTimeMillis() - start;
 
             Object parsed = parseJsonOrText(resp.body());
@@ -647,6 +612,8 @@ public class TelegramRelayService {
                     ? RelayResponse.ok(profile.getId(), ConnectorType.TELEGRAM, resp.statusCode(), durationMs, parsed)
                     : RelayResponse.fail(profile.getId(), ConnectorType.TELEGRAM, resp.statusCode(), durationMs,
                     ExceptionMessageConstants.TELEGRAM_API_ERROR, parsed);
+        } catch (ConnectorException ex) {
+            throw ex;
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - start;
             String detail = formatExceptionDetail(ex);
@@ -657,7 +624,7 @@ public class TelegramRelayService {
     }
 
     /**
-     * 将调用 gotd/td 侧车时的底层网络异常格式化为可读提示，避免 JDK HttpClient ConnectException.getMessage() 为 null。
+     * 将调用本机 gotd/td 侧车时的底层网络异常格式化为可读提示。
      */
     private String formatBridgeTransportError(String baseUrl, Exception ex) {
         if (hasCause(ex, ConnectException.class)
@@ -665,7 +632,8 @@ public class TelegramRelayService {
                 || hasCause(ex, UnresolvedAddressException.class)) {
             return String.format(ExceptionMessageConstants.TELEGRAM_BRIDGE_UNREACHABLE_FMT, baseUrl);
         }
-        if (hasCause(ex, HttpTimeoutException.class)) {
+        if (hasCause(ex, SocketTimeoutException.class)
+                || hasCause(ex, ConnectTimeoutException.class)) {
             return String.format(ExceptionMessageConstants.TELEGRAM_BRIDGE_TIMEOUT_FMT, baseUrl, formatExceptionDetail(ex));
         }
         return ExceptionMessageConstants.TELEGRAM_RELAY_FAILED_PREFIX + formatExceptionDetail(ex);

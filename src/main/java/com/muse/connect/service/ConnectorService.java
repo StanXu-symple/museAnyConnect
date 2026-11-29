@@ -11,6 +11,7 @@ import com.muse.connect.model.RelayResponse;
 import com.muse.connect.model.SystemStats;
 import com.muse.connect.repository.ConnectorProfileRepository;
 import com.muse.connect.repository.RelayActivityBuffer;
+import com.muse.connect.security.OutboundTargetPolicy;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -28,19 +29,22 @@ public class ConnectorService {
     private final XRelayService xRelayService;
     private final TelegramRelayService telegramRelayService;
     private final SshRelayService sshRelayService;
+    private final OutboundTargetPolicy outboundTargetPolicy;
 
     public ConnectorService(
             ConnectorProfileRepository repository,
             RelayActivityBuffer activityBuffer,
             @Lazy XRelayService xRelayService,
             @Lazy TelegramRelayService telegramRelayService,
-            @Lazy SshRelayService sshRelayService
+            @Lazy SshRelayService sshRelayService,
+            OutboundTargetPolicy outboundTargetPolicy
     ) {
         this.repository = repository;
         this.activityBuffer = activityBuffer;
         this.xRelayService = xRelayService;
         this.telegramRelayService = telegramRelayService;
         this.sshRelayService = sshRelayService;
+        this.outboundTargetPolicy = outboundTargetPolicy;
     }
 
     public List<ConnectorProfile> listMasked() {
@@ -157,6 +161,7 @@ public class ConnectorService {
         if (cfg == null) {
             throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.CONNECTOR_CONFIG_REQUIRED);
         }
+        outboundTargetPolicy.validateConnectorConfig(type, authMode, cfg);
         switch (type) {
             case X -> {
                 if (authMode == AuthMode.BEARER_TOKEN && !StringUtils.hasText(cfg.getBearerToken())) {

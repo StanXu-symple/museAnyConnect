@@ -83,6 +83,31 @@ public final class ExceptionMessageConstants {
     public static final String CONFIG_ENCRYPT_FAILED_PREFIX = "Failed to encrypt connector config for id=";
     /** 连接器配置解密失败前缀 */
     public static final String CONFIG_DECRYPT_FAILED_PREFIX = "Failed to decrypt connector config for id=";
+    /** 禁止自定义非官方 API Base URL 提示模板 */
+    public static final String OUTBOUND_CUSTOM_BASE_URL_FORBIDDEN_FMT =
+            "不允许自定义非官方 API Base URL（%s）；该连接器仅允许直连官方 HTTPS 端点: %s";
+    /** 禁止覆盖本机侧车地址提示 */
+    public static final String OUTBOUND_BRIDGE_OVERRIDE_FORBIDDEN =
+            "不允许自定义或逐请求覆盖 tg-user-bridge 侧车地址；侧车仅允许连接服务端配置的本机 127.0.0.1 固定端口";
+    /** 侧车服务端配置必须钉死本机 127.0.0.1 与端口提示模板 */
+    public static final String OUTBOUND_BRIDGE_CONFIG_INVALID_FMT =
+            "tg-user-bridge 侧车配置非法（%s）：仅允许 http://127.0.0.1:<端口>（不带路径或查询参数）";
+    /** 侧车请求路径不在白名单内提示前缀 */
+    public static final String OUTBOUND_BRIDGE_PATH_FORBIDDEN_PREFIX = "不允许访问未在白名单内的侧车路径: ";
+    /** 不允许的 HTTP 方法提示前缀 */
+    public static final String OUTBOUND_HTTP_METHOD_NOT_ALLOWED_PREFIX = "Unsupported HTTP method: ";
+    /** 非法的出站请求路径提示前缀 */
+    public static final String OUTBOUND_INVALID_PATH_PREFIX = "Invalid outbound request path: ";
+    /** 出站目标不在官方 HTTPS 白名单内提示前缀 */
+    public static final String OUTBOUND_TARGET_NOT_ALLOWED_PREFIX = "Outbound target is not allowed by official HTTPS policy: ";
+    /** 出站 DNS 解析命中私网或元数据 IP 拦截提示模板 */
+    public static final String OUTBOUND_DNS_BLOCKED_FMT = "Outbound DNS resolution blocked non-public IP '%s' for host '%s'";
+    /** 本机侧车通道禁止解析非 127.0.0.1 主机提示前缀 */
+    public static final String OUTBOUND_BRIDGE_DNS_BLOCKED_PREFIX = "Bridge channel only permits literal 127.0.0.1, rejected host: ";
+    /** 代理主机命中禁止地址提示前缀 */
+    public static final String OUTBOUND_PROXY_HOST_BLOCKED_PREFIX = "代理主机地址不允许指向云元数据或非法主机: ";
+    /** 上游响应体超过最大允许字节数提示模板 */
+    public static final String OUTBOUND_RESPONSE_TOO_LARGE_FMT = "Upstream response body exceeded limit of %d bytes";
     /** 密码为空异常 */
     public static final String AUTH_PASSWORD_BLANK = "Password must not be blank";
     /** PBKDF2 迭代次数下限提示前缀 */

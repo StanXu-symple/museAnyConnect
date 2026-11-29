@@ -202,7 +202,7 @@
                             <br>• 中转站会自动从 X 网页脚本动态解析最新的 GraphQL <span class="inline-code">queryId</span> 与特性开关（遇 404 时自动刷新重试）；若需手工固定或热覆盖，可在浏览器 <strong>Network（网络）</strong> 面板查看 <span class="inline-code">/i/api/graphql/&lt;queryId&gt;/CreateTweet</span> 并填入上方“自定义 GraphQL Query IDs”（优先级最高）。
                         </div>
                         <div class="guide-tip">
-                            <strong>默认端点：</strong>该模式下“自定义 API Base URL”留空默认请求 <span class="inline-code">https://x.com</span>；在通用转发接口 <span class="inline-code">POST /api/relay/x/{profileId}/request</span> 中可直接透传任意 <span class="inline-code">/i/api/...</span> 路径。
+                            <strong>固定官方端点：</strong>出于防 SSRF 与凭据安全保护，该模式强制直连官方 <span class="inline-code">https://x.com</span>（不支持自定义第三方 Base URL）；在通用转发接口 <span class="inline-code">POST /api/relay/x/{profileId}/request</span> 中可直接透传合法的 <span class="inline-code">/i/api/...</span> 路径。
                         </div>
                     </div>
                 </details>
@@ -330,7 +330,7 @@
                             <li><strong>获取群组 / 频道 Chat ID</strong>：将机器人拉入群组或设为频道管理员，在群里发一条消息后同样调用 <span class="inline-code">GET /updates</span>，超级群组/频道的 Chat ID 通常以 <span class="inline-code">-100</span> 开头。</li>
                         </ol>
                         <div class="guide-tip">
-                            <strong>网络提示：</strong>若部署服务器无法直连 <span class="inline-code">api.telegram.org</span>，可在下方“通用网络与超时参数”配置 HTTP 代理或反代 Base URL。
+                            <strong>网络提示：</strong>出于防 SSRF 保护，Bot 模式仅支持直连官方 <span class="inline-code">https://api.telegram.org</span>；若部署服务器无法直连，可在下方“通用网络与超时参数”配置 HTTP 代理主机与端口。
                         </div>
                     </div>
                 </details>
@@ -421,8 +421,8 @@
                 <h3 class="section-title">通用网络与超时参数（可选）</h3>
                 <div class="form-grid">
                     <div id="httpBaseUrlWrap" class="form-group">
-                        <label id="apiBaseUrlLabel" for="apiBaseUrl">自定义 API Base URL（留空使用官方默认）</label>
-                        <input id="apiBaseUrl" type="text" class="form-control mono" th:field="*{config.apiBaseUrl}" placeholder="https://api.x.com 或反代地址">
+                        <label id="fixedEndpointLabel" for="fixedEndpointDisplay">固定上游端点（安全锁定，不可自定义）</label>
+                        <input id="fixedEndpointDisplay" type="text" class="form-control mono" readonly value="https://api.x.com">
                     </div>
                     <div class="form-group">
                         <label for="timeoutMs">请求超时毫秒 (Timeout ms)</label>
@@ -482,21 +482,21 @@ function syncFormFields() {
     toggle('proxyHostWrap', type !== 'SSH');
     toggle('proxyPortWrap', type !== 'SSH');
 
-    const baseUrlInput = document.getElementById('apiBaseUrl');
-    const baseUrlLabel = document.getElementById('apiBaseUrlLabel');
-    if (baseUrlInput) {
+    const fixedEndpointDisplay = document.getElementById('fixedEndpointDisplay');
+    const fixedEndpointLabel = document.getElementById('fixedEndpointLabel');
+    if (fixedEndpointDisplay) {
         if (type === 'X' && mode === 'COOKIE_AUTH') {
-            if (baseUrlLabel) baseUrlLabel.textContent = '自定义 API Base URL（留空使用官方默认）';
-            baseUrlInput.placeholder = 'https://x.com 或反代地址';
+            if (fixedEndpointLabel) fixedEndpointLabel.textContent = '固定官方 HTTPS 端点（不可自定义）';
+            fixedEndpointDisplay.value = 'https://x.com';
         } else if (type === 'TELEGRAM' && mode === 'USER_SESSION') {
-            if (baseUrlLabel) baseUrlLabel.textContent = 'tg-user-bridge 侧车 HTTP 地址（留空走默认，勿填 Telegram DC IP）';
-            baseUrlInput.placeholder = '留空走默认 gotd/td 侧车地址（如 http://127.0.0.1:8081 或 http://tg-user-bridge:8081）';
+            if (fixedEndpointLabel) fixedEndpointLabel.textContent = '本机侧车固定通道（钉死 127.0.0.1 端口与 /bridge/* 路径）';
+            fixedEndpointDisplay.value = 'http://127.0.0.1:<服务端配置端口>/bridge/*';
         } else if (type === 'TELEGRAM') {
-            if (baseUrlLabel) baseUrlLabel.textContent = '自定义 API Base URL（留空使用官方默认）';
-            baseUrlInput.placeholder = 'https://api.telegram.org 或反代地址';
+            if (fixedEndpointLabel) fixedEndpointLabel.textContent = '固定官方 HTTPS 端点（不可自定义）';
+            fixedEndpointDisplay.value = 'https://api.telegram.org';
         } else {
-            if (baseUrlLabel) baseUrlLabel.textContent = '自定义 API Base URL（留空使用官方默认）';
-            baseUrlInput.placeholder = 'https://api.x.com 或反代地址';
+            if (fixedEndpointLabel) fixedEndpointLabel.textContent = '固定官方 HTTPS 端点（不可自定义）';
+            fixedEndpointDisplay.value = 'https://api.x.com';
         }
     }
 }
@@ -549,7 +549,6 @@ async function startTelegramQrLogin() {
     const statusEl = document.getElementById('tgAuthStatus');
     const apiId = parseInt(document.getElementById('telegramApiId').value || '0', 10);
     const apiHash = (document.getElementById('telegramApiHash').value || '').trim();
-    const bridgeUrl = (document.getElementById('apiBaseUrl').value || '').trim();
     const bridgeToken = (document.getElementById('telegramBridgeToken').value || '').trim();
     const proxyHost = (document.getElementById('proxyHost').value || '').trim();
     const proxyPort = parseInt(document.getElementById('proxyPort').value || '0', 10) || null;
@@ -568,7 +567,7 @@ async function startTelegramQrLogin() {
         const res = await fetch('/api/connectors/telegram/auth/qr/start', {
             method: 'POST',
             headers: buildCsrfHeaders(),
-            body: JSON.stringify({ apiId, apiHash, bridgeUrl, bridgeToken, proxyHost, proxyPort })
+            body: JSON.stringify({ apiId, apiHash, bridgeToken, proxyHost, proxyPort })
         });
         const data = await res.json();
         if (!res.ok || data.ok === false) {
@@ -596,7 +595,6 @@ async function pollTelegramQrStatus(password) {
         return;
     }
     const statusEl = document.getElementById('tgAuthStatus');
-    const bridgeUrl = (document.getElementById('apiBaseUrl').value || '').trim();
     const bridgeToken = (document.getElementById('telegramBridgeToken').value || '').trim();
 
     try {
@@ -606,7 +604,6 @@ async function pollTelegramQrStatus(password) {
             body: JSON.stringify({
                 qrLoginId: tgPendingQrLoginId,
                 password: password || '',
-                bridgeUrl,
                 bridgeToken
             })
         });
@@ -682,7 +679,6 @@ async function startTelegramUserLogin() {
     const apiId = parseInt(document.getElementById('telegramApiId').value || '0', 10);
     const apiHash = (document.getElementById('telegramApiHash').value || '').trim();
     const phone = (document.getElementById('tgAuthPhone').value || '').trim();
-    const bridgeUrl = (document.getElementById('apiBaseUrl').value || '').trim();
     const bridgeToken = (document.getElementById('telegramBridgeToken').value || '').trim();
     const proxyHost = (document.getElementById('proxyHost').value || '').trim();
     const proxyPort = parseInt(document.getElementById('proxyPort').value || '0', 10) || null;
@@ -696,7 +692,7 @@ async function startTelegramUserLogin() {
         const res = await fetch('/api/connectors/telegram/auth/start', {
             method: 'POST',
             headers: buildCsrfHeaders(),
-            body: JSON.stringify({ apiId, apiHash, phone, bridgeUrl, bridgeToken, proxyHost, proxyPort })
+            body: JSON.stringify({ apiId, apiHash, phone, bridgeToken, proxyHost, proxyPort })
         });
         const data = await res.json();
         if (!res.ok || data.ok === false) {
@@ -720,7 +716,6 @@ async function verifyTelegramUserLogin() {
     const statusEl = document.getElementById('tgAuthStatus');
     const code = (document.getElementById('tgAuthCode').value || '').trim();
     const password = document.getElementById('tgAuthPassword').value || '';
-    const bridgeUrl = (document.getElementById('apiBaseUrl').value || '').trim();
     const bridgeToken = (document.getElementById('telegramBridgeToken').value || '').trim();
 
     if (!tgPendingLoginId) {
@@ -732,7 +727,7 @@ async function verifyTelegramUserLogin() {
         const res = await fetch('/api/connectors/telegram/auth/verify', {
             method: 'POST',
             headers: buildCsrfHeaders(),
-            body: JSON.stringify({ loginId: tgPendingLoginId, code, password, bridgeUrl, bridgeToken })
+            body: JSON.stringify({ loginId: tgPendingLoginId, code, password, bridgeToken })
         });
         const data = await res.json();
         if (!res.ok || data.ok === false) {

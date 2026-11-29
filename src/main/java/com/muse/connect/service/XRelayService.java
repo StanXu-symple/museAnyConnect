@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.muse.connect.config.AppProperties;
 import com.muse.connect.config.HttpClientFactory;
+import com.muse.connect.config.HttpClientFactory.OutboundHttpResponse;
 import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.HttpConstants;
 import com.muse.connect.constant.RouteConstants;
@@ -14,21 +15,18 @@ import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
 import com.muse.connect.model.RelayResponse;
 import com.muse.connect.repository.RelayActivityBuffer;
+import com.muse.connect.security.OutboundTargetPolicy;
+import com.muse.connect.security.OutboundTargetPolicy.XTargetUris;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 
 @Service
 public class XRelayService {
@@ -49,6 +47,7 @@ public class XRelayService {
     private final ObjectMapper objectMapper;
     private final RelayActivityBuffer activityBuffer;
     private final XClientTransactionIdProvider transactionIdProvider;
+    private final OutboundTargetPolicy targetPolicy;
 
     public XRelayService(
             ConnectorService connectorService,
@@ -56,7 +55,8 @@ public class XRelayService {
             AppProperties properties,
             ObjectMapper objectMapper,
             RelayActivityBuffer activityBuffer,
-            XClientTransactionIdProvider transactionIdProvider
+            XClientTransactionIdProvider transactionIdProvider,
+            OutboundTargetPolicy targetPolicy
     ) {
         this.connectorService = connectorService;
         this.httpClientFactory = httpClientFactory;
@@ -64,6 +64,7 @@ public class XRelayService {
         this.objectMapper = objectMapper;
         this.activityBuffer = activityBuffer;
         this.transactionIdProvider = transactionIdProvider;
+        this.targetPolicy = targetPolicy;
     }
 
     public RelayResponse relay(
@@ -235,12 +236,11 @@ public class XRelayService {
             return invoker.apply(new XClientTransactionIdProvider.GraphqlOperationMeta(customQueryId.get(), List.of()));
         }
 
-        String baseUrl = resolveBaseUrl(profile);
+        String baseUrl = targetPolicy.resolveXBaseUri(profile.getAuthMode()).toString();
         int timeoutMs = httpClientFactory.resolveTimeoutMs(cfg, properties.getDefaultTimeoutMs());
-        HttpClient client = httpClientFactory.getClient(cfg, properties.getDefaultTimeoutMs());
 
         XClientTransactionIdProvider.GraphqlOperationMeta initialOp = transactionIdProvider
-                .resolveGraphqlOperation(profile, client, baseUrl, operationName, timeoutMs, false)
+                .resolveGraphqlOperation(profile, baseUrl, operationName, timeoutMs, false)
                 .orElseGet(() -> new XClientTransactionIdProvider.GraphqlOperationMeta(
                         DEFAULT_GRAPHQL_QUERY_IDS.getOrDefault(operationName, operationName),
                         List.of()
@@ -249,20 +249,12 @@ public class XRelayService {
         RelayResponse response = invoker.apply(initialOp);
         if (!response.success() && response.statusCode() == 404) {
             Optional<XClientTransactionIdProvider.GraphqlOperationMeta> refreshed = transactionIdProvider
-                    .resolveGraphqlOperation(profile, client, baseUrl, operationName, timeoutMs, true);
+                    .resolveGraphqlOperation(profile, baseUrl, operationName, timeoutMs, true);
             if (refreshed.isPresent() && !refreshed.get().queryId().equals(initialOp.queryId())) {
                 return invoker.apply(refreshed.get());
             }
         }
         return response;
-    }
-
-    private String resolveBaseUrl(ConnectorProfile profile) {
-        ConnectorConfig cfg = profile.getConfig();
-        String defaultBase = profile.getAuthMode() == AuthMode.COOKIE_AUTH ? DEFAULT_WEB_BASE_URL : DEFAULT_BASE_URL;
-        return StringUtils.hasText(cfg.getApiBaseUrl())
-                ? cfg.getApiBaseUrl().replaceAll(HttpConstants.TRAILING_SLASH_REGEX, RouteConstants.EMPTY)
-                : defaultBase;
     }
 
     private Map<String, Object> mergeFeatureSwitches(Map<String, Object> base, List<String> extraSwitches) {
@@ -283,18 +275,16 @@ public class XRelayService {
             Object body
     ) {
         long start = System.currentTimeMillis();
-        String httpMethod = StringUtils.hasText(method) ? method.trim().toUpperCase() : HttpConstants.METHOD_GET;
-        String normalizedPath = normalizePath(path);
         ConnectorConfig cfg = profile.getConfig();
-        String defaultBase = profile.getAuthMode() == AuthMode.COOKIE_AUTH ? DEFAULT_WEB_BASE_URL : DEFAULT_BASE_URL;
-        String baseUrl = StringUtils.hasText(cfg.getApiBaseUrl())
-                ? cfg.getApiBaseUrl().replaceAll(HttpConstants.TRAILING_SLASH_REGEX, RouteConstants.EMPTY)
-                : defaultBase;
+        // 强制固定走官方 HTTPS 端点并校验方法/路径，彻底杜绝 SSRF 与自定义 Base URL 泄密
+        XTargetUris targetUris = targetPolicy.buildXRequestUris(profile.getAuthMode(), method, path, queryParams);
+        String httpMethod = targetUris.httpMethod();
+        String normalizedPath = targetUris.normalizedPath();
+        URI baseUri = targetUris.baseUri();
+        URI fullUri = targetUris.fullUri();
+        String baseUrl = targetPolicy.resolveXBaseUri(profile.getAuthMode()).toString();
 
         try {
-            URI baseUri = URI.create(baseUrl + normalizedPath);
-            URI fullUri = appendQueryParams(baseUri, queryParams);
-
             int timeoutMs = httpClientFactory.resolveTimeoutMs(cfg, properties.getDefaultTimeoutMs());
             String jsonBody = null;
             if (body != null
@@ -303,32 +293,34 @@ public class XRelayService {
                 jsonBody = (body instanceof String s) ? s : objectMapper.writeValueAsString(body);
             }
 
-            HttpClient client = httpClientFactory.getClient(cfg, properties.getDefaultTimeoutMs());
             String requestPath = StringUtils.hasText(baseUri.getPath()) ? baseUri.getPath() : RouteConstants.ROOT;
-
             String transactionId = null;
             if (profile.getAuthMode() == AuthMode.COOKIE_AUTH) {
                 transactionId = transactionIdProvider
-                        .generateHeader(profile, client, baseUrl, httpMethod, requestPath, timeoutMs, false)
+                        .generateHeader(profile, baseUrl, httpMethod, requestPath, timeoutMs, false)
                         .orElse(null);
             }
 
-            HttpRequest request = buildHttpRequest(
-                    fullUri, baseUri, profile, httpMethod, queryParams, jsonBody, timeoutMs, transactionId
+            Map<String, String> headers = buildHeaders(baseUri, profile, httpMethod, queryParams, transactionId);
+            OutboundHttpResponse resp = httpClientFactory.executePublic(
+                    cfg, httpMethod, fullUri, headers, jsonBody,
+                    jsonBody != null ? HttpConstants.MIME_APPLICATION_JSON : null,
+                    timeoutMs
             );
-            HttpResponse<String> resp = client.send(request, HttpResponse.BodyHandlers.ofString());
 
             // 当 x-client-transaction-id 缺失或过期时，X 网页接口会返回 HTTP 404；
             // 参考 twscrape 策略，在收到 404 时刷新事务签名密钥并重试一次。
             if (profile.getAuthMode() == AuthMode.COOKIE_AUTH && resp.statusCode() == 404) {
                 String refreshedTid = transactionIdProvider
-                        .generateHeader(profile, client, baseUrl, httpMethod, requestPath, timeoutMs, true)
+                        .generateHeader(profile, baseUrl, httpMethod, requestPath, timeoutMs, true)
                         .orElse(null);
                 if (StringUtils.hasText(refreshedTid)) {
-                    HttpRequest retryRequest = buildHttpRequest(
-                            fullUri, baseUri, profile, httpMethod, queryParams, jsonBody, timeoutMs, refreshedTid
+                    Map<String, String> retryHeaders = buildHeaders(baseUri, profile, httpMethod, queryParams, refreshedTid);
+                    resp = httpClientFactory.executePublic(
+                            cfg, httpMethod, fullUri, retryHeaders, jsonBody,
+                            jsonBody != null ? HttpConstants.MIME_APPLICATION_JSON : null,
+                            timeoutMs
                     );
-                    resp = client.send(retryRequest, HttpResponse.BodyHandlers.ofString());
                 }
             }
 
@@ -360,36 +352,24 @@ public class XRelayService {
         }
     }
 
-    private HttpRequest buildHttpRequest(
-            URI fullUri,
+    private Map<String, String> buildHeaders(
             URI baseUri,
             ConnectorProfile profile,
             String httpMethod,
             Map<String, String> queryParams,
-            String jsonBody,
-            int timeoutMs,
             String transactionId
     ) {
-        HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(fullUri)
-                .timeout(Duration.ofMillis(timeoutMs))
-                .header(HttpConstants.HEADER_ACCEPT, HttpConstants.MIME_APPLICATION_JSON);
-
-        applyAuthHeaders(reqBuilder, profile, httpMethod, baseUri, queryParams);
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put(HttpConstants.HEADER_ACCEPT, HttpConstants.MIME_APPLICATION_JSON);
+        applyAuthHeaders(headers, profile, httpMethod, baseUri, queryParams);
         if (StringUtils.hasText(transactionId)) {
-            reqBuilder.header(XRelayConstants.HEADER_TRANSACTION_ID, transactionId);
+            headers.put(XRelayConstants.HEADER_TRANSACTION_ID, transactionId);
         }
-
-        if (jsonBody != null) {
-            reqBuilder.header(HttpConstants.HEADER_CONTENT_TYPE, HttpConstants.MIME_APPLICATION_JSON);
-            reqBuilder.method(httpMethod, HttpRequest.BodyPublishers.ofString(jsonBody));
-        } else {
-            reqBuilder.method(httpMethod, HttpRequest.BodyPublishers.noBody());
-        }
-        return reqBuilder.build();
+        return headers;
     }
 
     private void applyAuthHeaders(
-            HttpRequest.Builder reqBuilder,
+            Map<String, String> headers,
             ConnectorProfile profile,
             String httpMethod,
             URI baseUri,
@@ -400,7 +380,7 @@ public class XRelayService {
             if (!StringUtils.hasText(cfg.getBearerToken())) {
                 throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.X_BEARER_TOKEN_MISSING);
             }
-            reqBuilder.header(HttpConstants.HEADER_AUTHORIZATION, HttpConstants.AUTH_PREFIX_BEARER + cfg.getBearerToken());
+            headers.put(HttpConstants.HEADER_AUTHORIZATION, HttpConstants.AUTH_PREFIX_BEARER + cfg.getBearerToken());
             return;
         }
         if (profile.getAuthMode() == AuthMode.OAUTH1A) {
@@ -413,7 +393,7 @@ public class XRelayService {
                     cfg.getAccessToken(),
                     cfg.getAccessTokenSecret()
             );
-            reqBuilder.header(HttpConstants.HEADER_AUTHORIZATION, oauthHeader);
+            headers.put(HttpConstants.HEADER_AUTHORIZATION, oauthHeader);
             return;
         }
         if (profile.getAuthMode() == AuthMode.COOKIE_AUTH) {
@@ -425,18 +405,18 @@ public class XRelayService {
                     : DEFAULT_WEB_BEARER_TOKEN;
             String ct0 = cfg.getCt0().trim();
             String authToken = cfg.getAuthToken().trim();
-            reqBuilder.header(HttpConstants.HEADER_AUTHORIZATION, HttpConstants.AUTH_PREFIX_BEARER + webBearer);
-            reqBuilder.header(
+            headers.put(HttpConstants.HEADER_AUTHORIZATION, HttpConstants.AUTH_PREFIX_BEARER + webBearer);
+            headers.put(
                     HttpConstants.HEADER_COOKIE,
                     XRelayConstants.COOKIE_AUTH_TOKEN_PREFIX + authToken + XRelayConstants.COOKIE_CT0_SEPARATOR + ct0
             );
-            reqBuilder.header(XRelayConstants.HEADER_X_CSRF_TOKEN, ct0);
-            reqBuilder.header(XRelayConstants.HEADER_X_AUTH_TYPE, XRelayConstants.VALUE_OAUTH2_SESSION);
-            reqBuilder.header(XRelayConstants.HEADER_X_ACTIVE_USER, XRelayConstants.VALUE_YES);
-            reqBuilder.header(XRelayConstants.HEADER_X_CLIENT_LANGUAGE, XRelayConstants.VALUE_LANG_EN);
-            reqBuilder.header(HttpConstants.HEADER_ORIGIN, DEFAULT_WEB_BASE_URL);
-            reqBuilder.header(HttpConstants.HEADER_REFERER, DEFAULT_WEB_BASE_URL + HttpConstants.SLASH);
-            reqBuilder.header(HttpConstants.HEADER_USER_AGENT, DEFAULT_USER_AGENT);
+            headers.put(XRelayConstants.HEADER_X_CSRF_TOKEN, ct0);
+            headers.put(XRelayConstants.HEADER_X_AUTH_TYPE, XRelayConstants.VALUE_OAUTH2_SESSION);
+            headers.put(XRelayConstants.HEADER_X_ACTIVE_USER, XRelayConstants.VALUE_YES);
+            headers.put(XRelayConstants.HEADER_X_CLIENT_LANGUAGE, XRelayConstants.VALUE_LANG_EN);
+            headers.put(HttpConstants.HEADER_ORIGIN, DEFAULT_WEB_BASE_URL);
+            headers.put(HttpConstants.HEADER_REFERER, DEFAULT_WEB_BASE_URL + HttpConstants.SLASH);
+            headers.put(HttpConstants.HEADER_USER_AGENT, DEFAULT_USER_AGENT);
             return;
         }
         throw new ConnectorException(
@@ -498,29 +478,6 @@ public class XRelayService {
                     ExceptionMessageConstants.X_SERIALIZE_PAYLOAD_FAILED_PREFIX + ex.getMessage()
             );
         }
-    }
-
-    private String normalizePath(String path) {
-        if (!StringUtils.hasText(path)) {
-            throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.X_API_PATH_REQUIRED);
-        }
-        String trimmed = path.trim();
-        return trimmed.startsWith(HttpConstants.SLASH) ? trimmed : HttpConstants.SLASH + trimmed;
-    }
-
-    private URI appendQueryParams(URI baseUri, Map<String, String> queryParams) {
-        if (queryParams == null || queryParams.isEmpty()) {
-            return baseUri;
-        }
-        String query = queryParams.entrySet().stream()
-                .filter(e -> e.getKey() != null && e.getValue() != null)
-                .map(e -> OAuth1Signer.percentEncode(e.getKey()) + HttpConstants.EQUALS + OAuth1Signer.percentEncode(e.getValue()))
-                .collect(Collectors.joining(RouteConstants.QUERY_AMP));
-        if (query.isEmpty()) {
-            return baseUri;
-        }
-        String sep = baseUri.getRawQuery() == null ? RouteConstants.QUERY_PREFIX : RouteConstants.QUERY_AMP;
-        return URI.create(baseUri + sep + query);
     }
 
     private Object parseJsonOrText(String body) {

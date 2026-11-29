@@ -95,7 +95,7 @@ public final class OAuth1Signer {
                 .collect(Collectors.joining(HttpConstants.OAUTH_HEADER_PAIR_SEP));
     }
 
-    static String percentEncode(String value) {
+    public static String percentEncode(String value) {
         if (value == null) {
             return RouteConstants.EMPTY;
         }

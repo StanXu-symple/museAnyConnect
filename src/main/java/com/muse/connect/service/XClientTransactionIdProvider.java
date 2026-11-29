@@ -1,6 +1,8 @@
 package com.muse.connect.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.muse.connect.config.HttpClientFactory;
+import com.muse.connect.config.HttpClientFactory.OutboundHttpResponse;
 import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.HttpConstants;
 import com.muse.connect.constant.LogMessageConstants;
@@ -9,6 +11,7 @@ import com.muse.connect.constant.StorageConstants;
 import com.muse.connect.constant.XRelayConstants;
 import com.muse.connect.model.ConnectorConfig;
 import com.muse.connect.model.ConnectorProfile;
+import com.muse.connect.security.OutboundTargetPolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -17,9 +20,6 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -92,28 +92,34 @@ public class XClientTransactionIdProvider {
     private static final Set<String> TRACKED_GRAPHQL_OPS = XRelayConstants.TRACKED_GRAPHQL_OPS;
 
     private final ObjectMapper objectMapper;
+    private final HttpClientFactory httpClientFactory;
+    private final OutboundTargetPolicy targetPolicy;
     private final ConcurrentHashMap<String, CachedWebContext> cache = new ConcurrentHashMap<>();
 
-    public XClientTransactionIdProvider(ObjectMapper objectMapper) {
+    public XClientTransactionIdProvider(
+            ObjectMapper objectMapper,
+            HttpClientFactory httpClientFactory,
+            OutboundTargetPolicy targetPolicy
+    ) {
         this.objectMapper = objectMapper;
+        this.httpClientFactory = httpClientFactory;
+        this.targetPolicy = targetPolicy;
     }
 
     public Optional<String> generateHeader(
             ConnectorProfile profile,
-            HttpClient client,
             String baseUrl,
             String method,
             String path,
             int timeoutMs,
             boolean forceRefresh
     ) {
-        Optional<CachedWebContext> ctx = getOrFetchContext(profile, client, baseUrl, timeoutMs, forceRefresh);
+        Optional<CachedWebContext> ctx = getOrFetchContext(profile, baseUrl, timeoutMs, forceRefresh);
         return ctx.map(c -> c.keys().generate(method, path));
     }
 
     public Optional<GraphqlOperationMeta> resolveGraphqlOperation(
             ConnectorProfile profile,
-            HttpClient client,
             String baseUrl,
             String operationName,
             int timeoutMs,
@@ -122,20 +128,19 @@ public class XClientTransactionIdProvider {
         if (!StringUtils.hasText(operationName)) {
             return Optional.empty();
         }
-        Optional<CachedWebContext> ctxOpt = getOrFetchContext(profile, client, baseUrl, timeoutMs, forceRefresh);
+        Optional<CachedWebContext> ctxOpt = getOrFetchContext(profile, baseUrl, timeoutMs, forceRefresh);
         if (ctxOpt.isEmpty()) {
             return Optional.empty();
         }
         CachedWebContext ctx = ctxOpt.get();
         if (forceRefresh || !ctx.opsScanned().get()) {
-            scanGraphqlOperations(ctx, client, timeoutMs);
+            scanGraphqlOperations(ctx, profile.getConfig(), timeoutMs);
         }
         return Optional.ofNullable(ctx.graphqlOps().get(operationName));
     }
 
     private Optional<CachedWebContext> getOrFetchContext(
             ConnectorProfile profile,
-            HttpClient client,
             String baseUrl,
             int timeoutMs,
             boolean forceRefresh
@@ -158,7 +163,7 @@ public class XClientTransactionIdProvider {
         try {
             String cookieHeader = XRelayConstants.COOKIE_AUTH_TOKEN_PREFIX + cfg.getAuthToken().trim()
                     + XRelayConstants.COOKIE_CT0_SEPARATOR + cfg.getCt0().trim();
-            CachedWebContext fresh = fetchWebContext(client, bootstrapBase, cookieHeader, timeoutMs);
+            CachedWebContext fresh = fetchWebContext(cfg, bootstrapBase, cookieHeader, timeoutMs);
             putCached(cacheKey, fresh);
             return Optional.of(fresh);
         } catch (Exception ex) {
@@ -197,17 +202,17 @@ public class XClientTransactionIdProvider {
     }
 
     private CachedWebContext fetchWebContext(
-            HttpClient client,
+            ConnectorConfig cfg,
             String bootstrapBase,
             String cookieHeader,
             int timeoutMs
     ) throws Exception {
-        URI pageUri = URI.create(bootstrapBase + XRelayConstants.PATH_BOOTSTRAP_PAGE);
-        String html = fetchPageText(client, pageUri, cookieHeader, timeoutMs);
+        URI pageUri = targetPolicy.validateXWebOrAssetUri(URI.create(bootstrapBase + XRelayConstants.PATH_BOOTSTRAP_PAGE));
+        String html = fetchPageText(cfg, pageUri, cookieHeader, timeoutMs);
         byte[] vkBytes = parseVerificationKey(html);
         List<double[]> animRows = parseAnimationRows(html, vkBytes);
         List<String> allScripts = extractScriptUrls(html, pageUri);
-        List<Integer> animIndices = parseSigningIndices(allScripts, client, timeoutMs);
+        List<Integer> animIndices = parseSigningIndices(allScripts, cfg, timeoutMs);
         String animKey = computeAnimKey(vkBytes, animRows, animIndices);
         List<String> graphqlBundleCandidates = selectGraphqlBundleUrls(allScripts);
         return new CachedWebContext(
@@ -219,13 +224,14 @@ public class XClientTransactionIdProvider {
         );
     }
 
-    private void scanGraphqlOperations(CachedWebContext ctx, HttpClient client, int timeoutMs) {
+    private void scanGraphqlOperations(CachedWebContext ctx, ConnectorConfig cfg, int timeoutMs) {
         try {
             int limit = Math.min(ctx.bundleScriptUrls().size(), 24);
             for (int i = 0; i < limit; i++) {
                 String scriptUrl = ctx.bundleScriptUrls().get(i);
                 try {
-                    HttpResponse<String> resp = sendGet(client, URI.create(scriptUrl), null, Math.min(timeoutMs, 10_000));
+                    URI assetUri = targetPolicy.validateXWebOrAssetUri(URI.create(scriptUrl));
+                    OutboundHttpResponse resp = sendGet(cfg, assetUri, null, Math.min(timeoutMs, 10_000));
                     if (resp.statusCode() >= 200 && resp.statusCode() < 300 && resp.body() != null) {
                         Map<String, GraphqlOperationMeta> found = parseGraphqlOperations(resp.body());
                         ctx.graphqlOps().putAll(found);
@@ -234,7 +240,7 @@ public class XClientTransactionIdProvider {
                         }
                     }
                 } catch (Exception ignored) {
-                    // 跳过无法访问的脚本分片并继续扫描
+                    // 跳过无法访问或不在官方白名单内的脚本分片并继续扫描
                 }
             }
         } finally {
@@ -279,12 +285,12 @@ public class XClientTransactionIdProvider {
     }
 
     private String fetchPageText(
-            HttpClient client,
+            ConnectorConfig cfg,
             URI uri,
             String cookieHeader,
             int timeoutMs
     ) throws Exception {
-        HttpResponse<String> resp = sendGet(client, uri, cookieHeader, timeoutMs);
+        OutboundHttpResponse resp = sendGet(cfg, uri, cookieHeader, timeoutMs);
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
             throw new IllegalStateException(ExceptionMessageConstants.X_BOOTSTRAP_HTTP_PREFIX + resp.statusCode());
         }
@@ -297,7 +303,8 @@ public class XClientTransactionIdProvider {
         if (!StringUtils.hasText(redirectUrl)) {
             return body;
         }
-        HttpResponse<String> nextResp = sendGet(client, URI.create(redirectUrl), cookieHeader, timeoutMs);
+        URI safeRedirectUri = targetPolicy.validateXWebOrAssetUri(URI.create(redirectUrl));
+        OutboundHttpResponse nextResp = sendGet(cfg, safeRedirectUri, cookieHeader, timeoutMs);
         if (nextResp.statusCode() < 200 || nextResp.statusCode() >= 300) {
             throw new IllegalStateException(ExceptionMessageConstants.X_REDIRECT_HTTP_PREFIX + nextResp.statusCode());
         }
@@ -316,35 +323,40 @@ public class XClientTransactionIdProvider {
                 formData.put(name, value);
             }
         }
-        HttpRequest migrateReq = HttpRequest.newBuilder(URI.create(XRelayConstants.URL_MIGRATE))
-                .timeout(Duration.ofMillis(timeoutMs))
-                .header(HttpConstants.HEADER_USER_AGENT, DEFAULT_WEB_USER_AGENT)
-                .header(HttpConstants.HEADER_COOKIE, cookieHeader)
-                .header(HttpConstants.HEADER_CONTENT_TYPE, HttpConstants.MIME_APPLICATION_JSON)
-                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(formData)))
-                .build();
-        HttpResponse<String> migrateResp = client.send(migrateReq, HttpResponse.BodyHandlers.ofString());
+        URI migrateUri = targetPolicy.validateXWebOrAssetUri(URI.create(XRelayConstants.URL_MIGRATE));
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put(HttpConstants.HEADER_USER_AGENT, DEFAULT_WEB_USER_AGENT);
+        headers.put(HttpConstants.HEADER_COOKIE, cookieHeader);
+        OutboundHttpResponse migrateResp = httpClientFactory.executePublic(
+                cfg,
+                HttpConstants.METHOD_POST,
+                migrateUri,
+                headers,
+                objectMapper.writeValueAsString(formData),
+                HttpConstants.MIME_APPLICATION_JSON,
+                timeoutMs
+        );
         if (migrateResp.statusCode() < 200 || migrateResp.statusCode() >= 300) {
             throw new IllegalStateException(ExceptionMessageConstants.X_MIGRATE_HTTP_PREFIX + migrateResp.statusCode());
         }
         return migrateResp.body() == null ? RouteConstants.EMPTY : migrateResp.body();
     }
 
-    private HttpResponse<String> sendGet(
-            HttpClient client,
+    private OutboundHttpResponse sendGet(
+            ConnectorConfig cfg,
             URI uri,
             String cookieHeader,
             int timeoutMs
     ) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
-                .timeout(Duration.ofMillis(timeoutMs))
-                .header(HttpConstants.HEADER_USER_AGENT, DEFAULT_WEB_USER_AGENT)
-                .header(HttpConstants.HEADER_ACCEPT, HttpConstants.ACCEPT_HTML)
-                .header(HttpConstants.HEADER_ACCEPT_LANGUAGE, HttpConstants.ACCEPT_LANGUAGE_EN);
+        URI safeUri = targetPolicy.validateXWebOrAssetUri(uri);
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put(HttpConstants.HEADER_USER_AGENT, DEFAULT_WEB_USER_AGENT);
+        headers.put(HttpConstants.HEADER_ACCEPT, HttpConstants.ACCEPT_HTML);
+        headers.put(HttpConstants.HEADER_ACCEPT_LANGUAGE, HttpConstants.ACCEPT_LANGUAGE_EN);
         if (StringUtils.hasText(cookieHeader)) {
-            builder.header(HttpConstants.HEADER_COOKIE, cookieHeader);
+            headers.put(HttpConstants.HEADER_COOKIE, cookieHeader);
         }
-        return client.send(builder.GET().build(), HttpResponse.BodyHandlers.ofString());
+        return httpClientFactory.executePublic(cfg, HttpConstants.METHOD_GET, safeUri, headers, null, null, timeoutMs);
     }
 
     static byte[] parseVerificationKey(String html) {
@@ -467,7 +479,7 @@ public class XClientTransactionIdProvider {
 
     private List<Integer> parseSigningIndices(
             List<String> allScripts,
-            HttpClient client,
+            ConnectorConfig cfg,
             int timeoutMs
     ) throws Exception {
         List<String> scripts = allScripts;
@@ -486,22 +498,22 @@ public class XClientTransactionIdProvider {
                 .orElse(null);
 
         if (signingScriptUrl == null) {
-            signingScriptUrl = findDynamicIndicesUrl(scripts, client, timeoutMs);
+            signingScriptUrl = findDynamicIndicesUrl(scripts, cfg, timeoutMs);
         }
 
-        HttpResponse<String> scriptResp = sendGet(client, URI.create(signingScriptUrl), null, timeoutMs);
+        OutboundHttpResponse scriptResp = sendGet(cfg, URI.create(signingScriptUrl), null, timeoutMs);
         if (scriptResp.statusCode() < 200 || scriptResp.statusCode() >= 300) {
             throw new IllegalStateException(ExceptionMessageConstants.X_SIGNING_SCRIPT_HTTP_PREFIX + scriptResp.statusCode());
         }
         return extractIndicesFromScript(scriptResp.body() == null ? RouteConstants.EMPTY : scriptResp.body());
     }
 
-    private String findDynamicIndicesUrl(List<String> scripts, HttpClient client, int timeoutMs) {
+    private String findDynamicIndicesUrl(List<String> scripts, ConnectorConfig cfg, int timeoutMs) {
         int limit = Math.min(scripts.size(), MAX_DYNAMIC_CHUNKS_TO_SCAN);
         for (int i = 0; i < limit; i++) {
             String url = scripts.get(i);
             try {
-                HttpResponse<String> resp = sendGet(client, URI.create(url), null, Math.min(timeoutMs, 8000));
+                OutboundHttpResponse resp = sendGet(cfg, URI.create(url), null, Math.min(timeoutMs, 8000));
                 if (resp.statusCode() >= 200 && resp.statusCode() < 300 && resp.body() != null) {
                     Matcher m = INDICES_FILE_PATTERN.matcher(resp.body());
                     if (m.find()) {
@@ -509,7 +521,7 @@ public class XClientTransactionIdProvider {
                     }
                 }
             } catch (Exception ignored) {
-                // 跳过无法访问的脚本分片并继续扫描
+                // 跳过无法访问或不在官方白名单内的脚本分片并继续扫描
             }
         }
         throw new IllegalStateException(ExceptionMessageConstants.X_SIGNING_SCRIPT_REF_NOT_FOUND);

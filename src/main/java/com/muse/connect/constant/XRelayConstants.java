@@ -30,7 +30,13 @@ public final class XRelayConstants {
 
     /** API 域名标识 */
     public static final String HOST_API_X = "api.x.com";
+    public static final String HOST_WEB_X = "x.com";
+    public static final String HOST_ABS_TWIMG = "abs.twimg.com";
     public static final String HOST_API_TWITTER = "api.twitter.com";
+    /** 云元数据特殊主机名：GCP */
+    public static final String HOST_METADATA_GOOGLE = "metadata.google.internal";
+    /** 云元数据特殊主机名：GCP 短域名 */
+    public static final String HOST_METADATA_GOOG = "metadata.goog";
 
     // =========================================================================
     // 2. X API 与网页内部接口路径

@@ -1,0 +1,375 @@
+package com.muse.connect.security;
+
+import com.muse.connect.config.AppProperties;
+import com.muse.connect.constant.ExceptionMessageConstants;
+import com.muse.connect.constant.HttpConstants;
+import com.muse.connect.constant.RouteConstants;
+import com.muse.connect.constant.SecurityConstants;
+import com.muse.connect.constant.TelegramRelayConstants;
+import com.muse.connect.constant.XRelayConstants;
+import com.muse.connect.model.AuthMode;
+import com.muse.connect.model.ConnectorConfig;
+import com.muse.connect.model.ConnectorType;
+import com.muse.connect.service.ConnectorException;
+import com.muse.connect.service.OAuth1Signer;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+
+import java.net.URI;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 出站目标安全策略守卫（应用层第一道防线）。
+ * <p>
+ * 强制约束：
+ * 1) X / Telegram Bot 连接器**仅支持 HTTPS 官方域名**（{@code https://api.x.com}、{@code https://x.com}、
+ *    {@code https://abs.twimg.com}、{@code https://api.telegram.org}），禁止任何自定义第三方 API Base URL；
+ * 2) Telegram 个人号侧车（{@code tg-user-bridge}）**仅支持本机 {@code 127.0.0.1} 钉死服务端配置端口与固定 {@code /bridge/*} 路径白名单**，
+ *    禁止任何前端表单或逐请求 {@code bridgeUrl} 覆盖；
+ * 3) 对 X 通用转发强制限制 HTTP 方法白名单与路径字符安全，并对出站代理主机拦截云元数据地址。
+ */
+@Component
+public class OutboundTargetPolicy {
+
+    private static final Set<String> OFFICIAL_X_ASSET_HOSTS = Set.of(
+            XRelayConstants.HOST_WEB_X,
+            XRelayConstants.HOST_ABS_TWIMG
+    );
+
+    private final AppProperties appProperties;
+
+    /**
+     * 仅限单元测试/集成测试通过编程方式挂载的本地 127.0.0.1 MockServer 覆盖地址（不暴露任何环境变量或配置入口）。
+     */
+    private volatile URI testLoopbackBaseUri;
+
+    public OutboundTargetPolicy(AppProperties appProperties) {
+        this.appProperties = appProperties;
+    }
+
+    /** 仅测试使用：允许将 X / Telegram Bot 官方端点临时指向本机 127.0.0.1 MockServer；传 null 立即恢复 */
+    public void setTestLoopbackBaseUri(URI mockBaseUri) {
+        if (mockBaseUri == null) {
+            this.testLoopbackBaseUri = null;
+            return;
+        }
+        if (!HttpConstants.SCHEME_HTTP.equalsIgnoreCase(mockBaseUri.getScheme())
+                || !TelegramRelayConstants.BRIDGE_PINNED_LOOPBACK_HOST.equals(mockBaseUri.getHost())
+                || mockBaseUri.getPort() <= 0) {
+            throw new IllegalArgumentException("Test loopback override only accepts http://127.0.0.1:<port>");
+        }
+        this.testLoopbackBaseUri = URI.create(
+                HttpConstants.SCHEME_HTTP + "://" + TelegramRelayConstants.BRIDGE_PINNED_LOOPBACK_HOST + ":" + mockBaseUri.getPort()
+        );
+    }
+
+    public boolean isTestLoopbackActive() {
+        return testLoopbackBaseUri != null;
+    }
+
+    /**
+     * 保存/导入连接器前校验网络配置：禁止填写自定义非官方 API Base URL 与云元数据代理主机。
+     */
+    public void validateConnectorConfig(ConnectorType type, AuthMode authMode, ConnectorConfig cfg) {
+        if (cfg == null) {
+            return;
+        }
+        if (type == ConnectorType.X || type == ConnectorType.TELEGRAM) {
+            validateConfiguredBaseUrl(type, authMode, cfg.getApiBaseUrl());
+            validateProxyHost(cfg.getProxyHost());
+        }
+    }
+
+    /** 校验并解析 X 官方基础地址（生产恒为 https://api.x.com 或 https://x.com） */
+    public URI resolveXBaseUri(AuthMode authMode) {
+        if (testLoopbackBaseUri != null) {
+            return testLoopbackBaseUri;
+        }
+        String official = (authMode == AuthMode.COOKIE_AUTH)
+                ? XRelayConstants.DEFAULT_WEB_BASE_URL
+                : XRelayConstants.DEFAULT_BASE_URL;
+        return URI.create(official);
+    }
+
+    /** 校验 HTTP 方法与路径并安全拼装 X 请求 URI（保证最终 scheme/host/port 与官方端点严格一致） */
+    public XTargetUris buildXRequestUris(
+            AuthMode authMode,
+            String method,
+            String rawPath,
+            Map<String, String> queryParams
+    ) {
+        String httpMethod = StringUtils.hasText(method)
+                ? method.trim().toUpperCase(Locale.ROOT)
+                : HttpConstants.METHOD_GET;
+        if (!HttpConstants.ALLOWED_RELAY_METHODS.contains(httpMethod)) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_HTTP_METHOD_NOT_ALLOWED_PREFIX + httpMethod
+            );
+        }
+
+        String normalizedPath = validateAndNormalizePath(rawPath);
+        URI officialBase = resolveXBaseUri(authMode);
+        URI baseUri;
+        URI fullUri;
+        try {
+            baseUri = URI.create(officialBase + normalizedPath);
+            fullUri = appendQueryParams(baseUri, queryParams);
+        } catch (IllegalArgumentException ex) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_INVALID_PATH_PREFIX + rawPath
+            );
+        }
+
+        if (!sameOrigin(officialBase, baseUri) || !sameOrigin(officialBase, fullUri)
+                || fullUri.getRawUserInfo() != null) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_INVALID_PATH_PREFIX + rawPath
+            );
+        }
+        return new XTargetUris(httpMethod, normalizedPath, baseUri, fullUri);
+    }
+
+    /** 校验 X 网页端（COOKIE_AUTH）引导页或静态 JS 脚本 URL，仅允许 https://x.com 与 https://abs.twimg.com */
+    public URI validateXWebOrAssetUri(URI uri) {
+        if (uri == null || uri.getRawUserInfo() != null || !StringUtils.hasText(uri.getHost())) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_TARGET_NOT_ALLOWED_PREFIX + uri
+            );
+        }
+        if (testLoopbackBaseUri != null && sameOrigin(testLoopbackBaseUri, uri)) {
+            return uri;
+        }
+        String scheme = uri.getScheme();
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        int port = uri.getPort();
+        boolean validPort = (port == -1 || port == 443);
+        if (!SecurityConstants.SCHEME_HTTPS.equalsIgnoreCase(scheme)
+                || !validPort
+                || !OFFICIAL_X_ASSET_HOSTS.contains(host)) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_TARGET_NOT_ALLOWED_PREFIX + uri
+            );
+        }
+        return uri;
+    }
+
+    /** 校验并拼装 Telegram 官方 Bot API URI（生产恒为 https://api.telegram.org/bot<token>/<method>） */
+    public URI buildTelegramBotUri(String botToken, String method) {
+        if (!StringUtils.hasText(method) || !method.matches(TelegramRelayConstants.METHOD_NAME_REGEX)) {
+            throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.TELEGRAM_INVALID_METHOD_NAME);
+        }
+        if (!StringUtils.hasText(botToken)) {
+            throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.TELEGRAM_BOT_TOKEN_MISSING);
+        }
+        String cleanToken = botToken.trim();
+        for (int i = 0; i < cleanToken.length(); i++) {
+            char c = cleanToken.charAt(i);
+            if (c <= 0x20 || c == 0x7F || c == '/' || c == '\\' || c == '?' || c == '#' || c == '@') {
+                throw new ConnectorException(
+                        HttpStatus.BAD_REQUEST,
+                        ExceptionMessageConstants.OUTBOUND_TARGET_NOT_ALLOWED_PREFIX + method
+                );
+            }
+        }
+        URI officialBase = testLoopbackBaseUri != null
+                ? testLoopbackBaseUri
+                : URI.create(TelegramRelayConstants.DEFAULT_BASE_URL);
+        URI target;
+        try {
+            target = URI.create(
+                    officialBase + TelegramRelayConstants.BOT_PATH_PREFIX + cleanToken + HttpConstants.SLASH + method.trim()
+            );
+        } catch (IllegalArgumentException ex) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_TARGET_NOT_ALLOWED_PREFIX + method
+            );
+        }
+        if (!sameOrigin(officialBase, target) || target.getRawUserInfo() != null) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_TARGET_NOT_ALLOWED_PREFIX + method
+            );
+        }
+        return target;
+    }
+
+    /**
+     * 校验并拼装本机 Telegram 侧车 URI：
+     * 1) 严格禁止任何表单或逐请求 {@code overrideBridgeUrl} 覆盖；
+     * 2) 严格钉死本机 {@code http://127.0.0.1:<port>}（端口必须来自服务端配置 {@code muse.relay.telegram-bridge-url}）；
+     * 3) 严格钉死路径白名单（{@link TelegramRelayConstants#ALLOWED_BRIDGE_PATHS}）。
+     */
+    public URI resolvePinnedBridgeUri(String bridgePath, String overrideBridgeUrl) {
+        if (StringUtils.hasText(overrideBridgeUrl)) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_BRIDGE_OVERRIDE_FORBIDDEN
+            );
+        }
+        if (!StringUtils.hasText(bridgePath) || !TelegramRelayConstants.ALLOWED_BRIDGE_PATHS.contains(bridgePath)) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_BRIDGE_PATH_FORBIDDEN_PREFIX + bridgePath
+            );
+        }
+
+        URI pinnedBase = parseAndValidatePinnedBridgeBase(appProperties.getTelegramBridgeUrl());
+        return URI.create(pinnedBase + bridgePath);
+    }
+
+    /** 解析并校验服务端配置的侧车地址，必须精确为 http://127.0.0.1:<port>（无路径、无查询、无其他主机） */
+    public URI parseAndValidatePinnedBridgeBase(String rawConfigUrl) {
+        String raw = StringUtils.hasText(rawConfigUrl)
+                ? rawConfigUrl.trim()
+                : TelegramRelayConstants.DEFAULT_BRIDGE_URL;
+        String normalized = raw.replaceAll(HttpConstants.TRAILING_SLASH_REGEX, RouteConstants.EMPTY);
+        URI uri;
+        try {
+            uri = URI.create(normalized);
+        } catch (IllegalArgumentException ex) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_BRIDGE_CONFIG_INVALID_FMT.formatted(raw)
+            );
+        }
+        boolean validScheme = HttpConstants.SCHEME_HTTP.equalsIgnoreCase(uri.getScheme());
+        boolean pinnedHost = TelegramRelayConstants.BRIDGE_PINNED_LOOPBACK_HOST.equals(uri.getHost());
+        int port = uri.getPort();
+        boolean validPort = port >= 1 && port <= 65535;
+        boolean emptyPath = !StringUtils.hasText(uri.getRawPath()) || RouteConstants.ROOT.equals(uri.getRawPath());
+        if (!validScheme || !pinnedHost || !validPort || !emptyPath
+                || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_BRIDGE_CONFIG_INVALID_FMT.formatted(raw)
+            );
+        }
+        return URI.create(HttpConstants.SCHEME_HTTP + "://" + TelegramRelayConstants.BRIDGE_PINNED_LOOPBACK_HOST + ":" + port);
+    }
+
+    /** 校验代理主机地址，禁止指向云元数据域名或 169.254.0.0/16 / fe80::/10 链路本地段 */
+    public void validateProxyHost(String rawProxyHost) {
+        if (!StringUtils.hasText(rawProxyHost)) {
+            return;
+        }
+        String host = rawProxyHost.trim();
+        int schemeIdx = host.indexOf("://");
+        if (schemeIdx >= 0) {
+            host = host.substring(schemeIdx + 3);
+        }
+        int slashIdx = host.indexOf('/');
+        if (slashIdx >= 0) {
+            host = host.substring(0, slashIdx);
+        }
+        if (!StringUtils.hasText(host)
+                || SafeIpValidator.isCloudMetadataHostname(host)
+                || SafeIpValidator.isNumericCloudMetadataLiteral(host)) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_PROXY_HOST_BLOCKED_PREFIX + rawProxyHost
+            );
+        }
+    }
+
+    private void validateConfiguredBaseUrl(ConnectorType type, AuthMode authMode, String configuredBaseUrl) {
+        if (!StringUtils.hasText(configuredBaseUrl)) {
+            return;
+        }
+        String normalized = configuredBaseUrl.trim().replaceAll(HttpConstants.TRAILING_SLASH_REGEX, RouteConstants.EMPTY);
+        if (type == ConnectorType.TELEGRAM && authMode == AuthMode.USER_SESSION) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_BRIDGE_OVERRIDE_FORBIDDEN
+            );
+        }
+        String expectedOfficial = resolveOfficialDisplayUrl(type, authMode);
+        if (!expectedOfficial.equalsIgnoreCase(normalized)) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_CUSTOM_BASE_URL_FORBIDDEN_FMT.formatted(normalized, expectedOfficial)
+            );
+        }
+    }
+
+    private String resolveOfficialDisplayUrl(ConnectorType type, AuthMode authMode) {
+        if (type == ConnectorType.TELEGRAM) {
+            return TelegramRelayConstants.DEFAULT_BASE_URL;
+        }
+        return authMode == AuthMode.COOKIE_AUTH
+                ? XRelayConstants.DEFAULT_WEB_BASE_URL
+                : XRelayConstants.DEFAULT_BASE_URL;
+    }
+
+    private String validateAndNormalizePath(String rawPath) {
+        if (!StringUtils.hasText(rawPath)) {
+            throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.X_API_PATH_REQUIRED);
+        }
+        String trimmed = rawPath.trim();
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (c <= 0x20 || c == 0x7F || c == '\\' || c == '#') {
+                throw new ConnectorException(
+                        HttpStatus.BAD_REQUEST,
+                        ExceptionMessageConstants.OUTBOUND_INVALID_PATH_PREFIX + rawPath
+                );
+            }
+        }
+        String normalized = trimmed.startsWith(HttpConstants.SLASH) ? trimmed : (HttpConstants.SLASH + trimmed);
+        if (normalized.startsWith(RouteConstants.UNSAFE_REDIRECT_DOUBLE_SLASH)
+                || normalized.contains("..")
+                || normalized.contains("@")) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_INVALID_PATH_PREFIX + rawPath
+            );
+        }
+        return normalized;
+    }
+
+    private URI appendQueryParams(URI baseUri, Map<String, String> queryParams) {
+        if (queryParams == null || queryParams.isEmpty()) {
+            return baseUri;
+        }
+        String query = queryParams.entrySet().stream()
+                .filter(e -> e.getKey() != null && e.getValue() != null)
+                .map(e -> OAuth1Signer.percentEncode(e.getKey()) + HttpConstants.EQUALS + OAuth1Signer.percentEncode(e.getValue()))
+                .collect(Collectors.joining(RouteConstants.QUERY_AMP));
+        if (query.isEmpty()) {
+            return baseUri;
+        }
+        String sep = baseUri.getRawQuery() == null ? RouteConstants.QUERY_PREFIX : RouteConstants.QUERY_AMP;
+        return URI.create(baseUri + sep + query);
+    }
+
+    private boolean sameOrigin(URI a, URI b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        if (a.getScheme() == null || b.getScheme() == null || a.getHost() == null || b.getHost() == null) {
+            return false;
+        }
+        return a.getScheme().equalsIgnoreCase(b.getScheme())
+                && a.getHost().equalsIgnoreCase(b.getHost())
+                && effectivePort(a) == effectivePort(b);
+    }
+
+    private int effectivePort(URI uri) {
+        if (uri.getPort() > 0) {
+            return uri.getPort();
+        }
+        return SecurityConstants.SCHEME_HTTPS.equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+    }
+
+    /** 校验通过后的 X 请求目标元数据 */
+    public record XTargetUris(String httpMethod, String normalizedPath, URI baseUri, URI fullUri) {}
+}

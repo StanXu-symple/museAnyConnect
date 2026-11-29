@@ -9,6 +9,7 @@ import com.muse.connect.model.ConnectorConfig;
 import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
 import com.muse.connect.security.BootstrapCredentialsManager;
+import com.muse.connect.security.OutboundTargetPolicy;
 import com.muse.connect.service.ApiKeyService;
 import com.muse.connect.service.ApiKeyService.CreateApiKeyRequest;
 import com.muse.connect.service.ApiKeyService.IssuedApiKey;
@@ -28,6 +29,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -67,6 +69,9 @@ class WebAndRelayIntegrationTest {
 
     @Autowired
     private BootstrapCredentialsManager credentialsManager;
+
+    @Autowired
+    private OutboundTargetPolicy targetPolicy;
 
     @BeforeAll
     static void startMockUpstream() throws IOException {
@@ -175,6 +180,7 @@ class WebAndRelayIntegrationTest {
         ));
         String relayApiKey = issuedKey.plainKey();
 
+        targetPolicy.setTestLoopbackBaseUri(URI.create(mockBaseUrl));
         try {
             // 2. 通过管理员会话 + CSRF 创建 X OAuth 1.0a 连接器配置
             ConnectorProfile xProfile = new ConnectorProfile();
@@ -183,7 +189,6 @@ class WebAndRelayIntegrationTest {
             xProfile.setType(ConnectorType.X);
             xProfile.setAuthMode(AuthMode.OAUTH1A);
             ConnectorConfig xCfg = new ConnectorConfig();
-            xCfg.setApiBaseUrl(mockBaseUrl);
             xCfg.setApiKey("ck");
             xCfg.setApiSecret("cs");
             xCfg.setAccessToken("at");
@@ -217,7 +222,6 @@ class WebAndRelayIntegrationTest {
             tgProfile.setType(ConnectorType.TELEGRAM);
             tgProfile.setAuthMode(AuthMode.BOT_TOKEN);
             ConnectorConfig tgCfg = new ConnectorConfig();
-            tgCfg.setApiBaseUrl(mockBaseUrl);
             tgCfg.setBotToken("123:test");
             tgCfg.setDefaultChatId("9999");
             tgProfile.setConfig(tgCfg);
@@ -297,7 +301,6 @@ class WebAndRelayIntegrationTest {
             cookieProfile.setType(ConnectorType.X);
             cookieProfile.setAuthMode(AuthMode.COOKIE_AUTH);
             ConnectorConfig cookieCfg = new ConnectorConfig();
-            cookieCfg.setApiBaseUrl(mockBaseUrl);
             cookieCfg.setAuthToken("my-auth-token");
             cookieCfg.setCt0("my-ct0-value");
             cookieCfg.setGraphqlQueryIds("CreateTweet=customCreateId,UserByScreenName=customUserId");
@@ -343,6 +346,7 @@ class WebAndRelayIntegrationTest {
             mockMvc.perform(delete("/api/connectors/ssh-ui-test").cookie(sessionCookie).header(RelayAuthFilter.CSRF_HEADER_NAME, csrfToken)).andExpect(status().isOk());
             mockMvc.perform(delete("/api/connectors/x-cookie-mock").cookie(sessionCookie).header(RelayAuthFilter.CSRF_HEADER_NAME, csrfToken)).andExpect(status().isOk());
         } finally {
+            targetPolicy.setTestLoopbackBaseUri(null);
             apiKeyService.deleteKey(issuedKey.record().getId());
         }
     }

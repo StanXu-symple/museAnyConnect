@@ -3,6 +3,7 @@ package com.muse.connect;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.muse.connect.TestCredentialsHelper.Credentials;
+import com.muse.connect.config.AppProperties;
 import com.muse.connect.config.RelayAuthFilter;
 import com.muse.connect.constant.TelegramRelayConstants;
 import com.muse.connect.model.ApiKeyScope;
@@ -17,13 +18,14 @@ import com.muse.connect.service.ApiKeyService.IssuedApiKey;
 import com.sun.net.httpserver.HttpServer;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -74,9 +76,24 @@ class TelegramUserRelayIntegrationTest {
     @Autowired
     private BootstrapCredentialsManager credentialsManager;
 
-    @BeforeAll
-    static void startMockBridge() throws IOException {
-        mockBridge = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    @Autowired
+    private AppProperties appProperties;
+
+    @DynamicPropertySource
+    static void registerPinnedBridgeUrl(DynamicPropertyRegistry registry) {
+        ensureMockBridgeStarted();
+        registry.add("muse.relay.telegram-bridge-url", () -> mockBridgeUrl);
+    }
+
+    static synchronized void ensureMockBridgeStarted() {
+        if (mockBridge != null) {
+            return;
+        }
+        try {
+            mockBridge = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        } catch (IOException ex) {
+            throw new IllegalStateException("无法启动本机模拟侧车服务", ex);
+        }
         mockBridge.createContext("/bridge/", exchange -> {
             String path = exchange.getRequestURI().getPath();
             String token = exchange.getRequestHeaders().getFirst(TelegramRelayConstants.HEADER_BRIDGE_TOKEN);
@@ -161,7 +178,6 @@ class TelegramUserRelayIntegrationTest {
             profile.setEnabled(true);
 
             ConnectorConfig cfg = new ConnectorConfig();
-            cfg.setApiBaseUrl(mockBridgeUrl);
             cfg.setTelegramApiId(123456);
             cfg.setTelegramApiHash("hash-secret-xyz");
             cfg.setTelegramSession("tg_sess_v1:raw-session-secret");
@@ -185,7 +201,6 @@ class TelegramUserRelayIntegrationTest {
 
             // 2. 更新名称时提交占位符，后端必须保留原密钥不丢失
             ConnectorConfig updateCfg = new ConnectorConfig();
-            updateCfg.setApiBaseUrl(mockBridgeUrl);
             updateCfg.setTelegramApiId(123456);
             updateCfg.setTelegramApiHash("****");
             updateCfg.setTelegramSession("****");
@@ -292,18 +307,18 @@ class TelegramUserRelayIntegrationTest {
                             .header(RelayAuthFilter.HEADER_NAME, apiKey))
                     .andExpect(status().isBadRequest());
 
-            // 9. 交互式在线登录接口仅允许管理员会话 + CSRF 访问（普通 API Key 必须被拦截返回 403）
+            // 9. 交互式在线登录接口仅允许管理员会话 + CSRF 访问（普通 API Key 必须被拦截返回 403），且自动钉死服务端本机 127.0.0.1 侧车
             mockMvc.perform(post("/api/connectors/telegram/auth/start")
                             .header(RelayAuthFilter.HEADER_NAME, apiKey)
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"apiId\":123456,\"apiHash\":\"hash-secret-xyz\",\"phone\":\"+8613800138000\",\"bridgeUrl\":\"" + mockBridgeUrl + "\",\"bridgeToken\":\"" + BRIDGE_TOKEN + "\"}"))
+                            .content("{\"apiId\":123456,\"apiHash\":\"hash-secret-xyz\",\"phone\":\"+8613800138000\",\"bridgeToken\":\"" + BRIDGE_TOKEN + "\"}"))
                     .andExpect(status().isForbidden());
 
             mockMvc.perform(post("/api/connectors/telegram/auth/start")
                             .cookie(admin.cookie())
                             .header(RelayAuthFilter.CSRF_HEADER_NAME, admin.csrf())
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"apiId\":123456,\"apiHash\":\"hash-secret-xyz\",\"phone\":\"+8613800138000\",\"bridgeUrl\":\"" + mockBridgeUrl + "\",\"bridgeToken\":\"" + BRIDGE_TOKEN + "\"}"))
+                            .content("{\"apiId\":123456,\"apiHash\":\"hash-secret-xyz\",\"phone\":\"+8613800138000\",\"bridgeToken\":\"" + BRIDGE_TOKEN + "\"}"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.result.loginId").value("login-abc"));
 
@@ -311,7 +326,7 @@ class TelegramUserRelayIntegrationTest {
                             .cookie(admin.cookie())
                             .header(RelayAuthFilter.CSRF_HEADER_NAME, admin.csrf())
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"loginId\":\"login-abc\",\"code\":\"12345\",\"bridgeUrl\":\"" + mockBridgeUrl + "\",\"bridgeToken\":\"" + BRIDGE_TOKEN + "\"}"))
+                            .content("{\"loginId\":\"login-abc\",\"code\":\"12345\",\"bridgeToken\":\"" + BRIDGE_TOKEN + "\"}"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.result.sessionString").value("tg_sess_v1:demoSession"));
 
@@ -320,7 +335,7 @@ class TelegramUserRelayIntegrationTest {
                             .cookie(admin.cookie())
                             .header(RelayAuthFilter.CSRF_HEADER_NAME, admin.csrf())
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"apiId\":123456,\"apiHash\":\"hash-secret-xyz\",\"bridgeUrl\":\"" + mockBridgeUrl + "\",\"bridgeToken\":\"" + BRIDGE_TOKEN + "\"}"))
+                            .content("{\"apiId\":123456,\"apiHash\":\"hash-secret-xyz\",\"bridgeToken\":\"" + BRIDGE_TOKEN + "\"}"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.result.qrLoginId").value("qr-123"))
                     .andExpect(jsonPath("$.result.status").value("WAIT_SCAN"))
@@ -331,7 +346,7 @@ class TelegramUserRelayIntegrationTest {
                             .cookie(admin.cookie())
                             .header(RelayAuthFilter.CSRF_HEADER_NAME, admin.csrf())
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"qrLoginId\":\"qr-123\",\"bridgeUrl\":\"" + mockBridgeUrl + "\",\"bridgeToken\":\"" + BRIDGE_TOKEN + "\"}"))
+                            .content("{\"qrLoginId\":\"qr-123\",\"bridgeToken\":\"" + BRIDGE_TOKEN + "\"}"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.result.status").value("AUTHORIZED"))
                     .andExpect(jsonPath("$.result.sessionString").value("tg_sess_v1:qrSession"));
@@ -354,10 +369,10 @@ class TelegramUserRelayIntegrationTest {
     }
 
     @Test
-    void returnsActionableErrorWhenBridgeUnreachableOrDcIpEntered() throws Exception {
+    void returnsActionableErrorWhenBridgeUnreachableOrOverrideAttempted() throws Exception {
         AdminAuthContext admin = loginAsAdmin();
 
-        // 1. 误将 Telegram 官方 DC IP 填入侧车地址时应返回 400 明确提示
+        // 1. 尝试通过 bridgeUrl 逐请求覆盖侧车地址（包括 DC IP 或云元数据地址）一律返回 400 拦截
         mockMvc.perform(post("/api/connectors/telegram/auth/start")
                         .cookie(admin.cookie())
                         .header(RelayAuthFilter.CSRF_HEADER_NAME, admin.csrf())
@@ -365,23 +380,36 @@ class TelegramUserRelayIntegrationTest {
                         .content("{\"apiId\":123456,\"apiHash\":\"hash-secret\",\"phone\":\"+8613800138000\",\"bridgeUrl\":\"149.154.167.50:443\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error", containsString("tg-user-bridge")))
-                .andExpect(jsonPath("$.error", containsString("149.154.167.50:443")));
-
-        // 2. 侧车未启动导致连接被拒绝时，不得返回模糊的 "Telegram relay failed: null"
-        int closedPort;
-        try (ServerSocket socket = new ServerSocket(0)) {
-            closedPort = socket.getLocalPort();
-        }
-        String closedBridgeUrl = "http://127.0.0.1:" + closedPort;
+                .andExpect(jsonPath("$.error", containsString("127.0.0.1")));
 
         mockMvc.perform(post("/api/connectors/telegram/auth/start")
                         .cookie(admin.cookie())
                         .header(RelayAuthFilter.CSRF_HEADER_NAME, admin.csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"apiId\":123456,\"apiHash\":\"hash-secret\",\"phone\":\"+8613800138000\",\"bridgeUrl\":\"" + closedBridgeUrl + "\"}"))
-                .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.error", containsString("无法连接 Telegram 侧车服务")))
-                .andExpect(jsonPath("$.error", containsString(closedBridgeUrl)));
+                        .content("{\"apiId\":123456,\"apiHash\":\"hash-secret\",\"phone\":\"+8613800138000\",\"bridgeUrl\":\"http://169.254.169.254/\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error", containsString("127.0.0.1")));
+
+        // 2. 本机 127.0.0.1 侧车未启动导致连接被拒绝时，应返回可读提示而非模糊异常
+        int closedPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        }
+        String closedBridgeUrl = "http://127.0.0.1:" + closedPort;
+        String originalBridgeUrl = appProperties.getTelegramBridgeUrl();
+        appProperties.setTelegramBridgeUrl(closedBridgeUrl);
+        try {
+            mockMvc.perform(post("/api/connectors/telegram/auth/start")
+                            .cookie(admin.cookie())
+                            .header(RelayAuthFilter.CSRF_HEADER_NAME, admin.csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"apiId\":123456,\"apiHash\":\"hash-secret\",\"phone\":\"+8613800138000\"}"))
+                    .andExpect(status().isBadGateway())
+                    .andExpect(jsonPath("$.error", containsString("无法连接 Telegram 侧车服务")))
+                    .andExpect(jsonPath("$.error", containsString(closedBridgeUrl)));
+        } finally {
+            appProperties.setTelegramBridgeUrl(originalBridgeUrl);
+        }
     }
 
     private AdminAuthContext loginAsAdmin() throws Exception {

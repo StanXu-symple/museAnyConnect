@@ -15,10 +15,17 @@ public final class HttpConstants {
 
     public static final String METHOD_GET = "GET";
     public static final String METHOD_POST = "POST";
+    public static final String METHOD_PUT = "PUT";
+    public static final String METHOD_PATCH = "PATCH";
     public static final String METHOD_DELETE = "DELETE";
     public static final String METHOD_HEAD = "HEAD";
     public static final String METHOD_OPTIONS = "OPTIONS";
     public static final String METHOD_TRACE = "TRACE";
+
+    /** 中转允许的 HTTP 方法白名单 */
+    public static final java.util.Set<String> ALLOWED_RELAY_METHODS = java.util.Set.of(
+            METHOD_GET, METHOD_POST, METHOD_PUT, METHOD_PATCH, METHOD_DELETE
+    );
 
     // =========================================================================
     // 2. 标准 HTTP 请求头名称与媒体类型
