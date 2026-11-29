@@ -8,6 +8,7 @@ import com.muse.connect.config.HttpClientFactory;
 import com.muse.connect.config.HttpClientFactory.OutboundHttpResponse;
 import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.HttpConstants;
+import com.muse.connect.constant.LogMessageConstants;
 import com.muse.connect.constant.TelegramRelayConstants;
 import com.muse.connect.model.AuthMode;
 import com.muse.connect.model.ConnectorConfig;
@@ -17,6 +18,8 @@ import com.muse.connect.model.RelayResponse;
 import com.muse.connect.repository.RelayActivityBuffer;
 import com.muse.connect.security.OutboundTargetPolicy;
 import org.apache.hc.client5.http.ConnectTimeoutException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -37,6 +40,8 @@ import java.util.Map;
  */
 @Service
 public class TelegramRelayService {
+
+    private static final Logger log = LoggerFactory.getLogger(TelegramRelayService.class);
 
     public static final String DEFAULT_BASE_URL = TelegramRelayConstants.DEFAULT_BASE_URL;
 
@@ -521,8 +526,9 @@ public class TelegramRelayService {
             throw ex;
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - start;
+            log.warn(LogMessageConstants.TELEGRAM_BRIDGE_TRANSPORT_WARN, profile.getId(), action, redactBotToken(ex.getMessage()));
             String errMsg = formatBridgeTransportError(baseUrl, ex);
-            activityBuffer.record(profile.getId(), ConnectorType.TELEGRAM, action, false, 502, durationMs, errMsg);
+            activityBuffer.record(profile.getId(), ConnectorType.TELEGRAM, action, false, 502, durationMs, classifyTransportError(ex));
             return RelayResponse.fail(profile.getId(), ConnectorType.TELEGRAM, 502, durationMs, errMsg, null);
         }
     }
@@ -545,6 +551,7 @@ public class TelegramRelayService {
         } catch (ConnectorException ex) {
             throw ex;
         } catch (Exception ex) {
+            log.warn(LogMessageConstants.TELEGRAM_BRIDGE_TRANSPORT_WARN, "-", uri.getPath(), redactBotToken(ex.getMessage()));
             throw new ConnectorException(HttpStatus.BAD_GATEWAY, formatBridgeTransportError(baseUrl, ex));
         }
     }
@@ -605,15 +612,16 @@ public class TelegramRelayService {
             throw ex;
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - start;
-            String detail = formatExceptionDetail(ex);
-            activityBuffer.record(profile.getId(), ConnectorType.TELEGRAM, safeMethod, false, 502, durationMs, detail);
+            String safeReason = classifyTransportError(ex);
+            log.warn(LogMessageConstants.TELEGRAM_BOT_TRANSPORT_WARN, profile.getId(), safeMethod, redactBotToken(ex.getMessage()));
+            activityBuffer.record(profile.getId(), ConnectorType.TELEGRAM, safeMethod, false, 502, durationMs, safeReason);
             return RelayResponse.fail(profile.getId(), ConnectorType.TELEGRAM, 502, durationMs,
-                    ExceptionMessageConstants.TELEGRAM_RELAY_FAILED_PREFIX + detail, null);
+                    ExceptionMessageConstants.TELEGRAM_RELAY_FAILED_PREFIX + safeReason, null);
         }
     }
 
     /**
-     * 将调用本机 gotd/td 侧车时的底层网络异常格式化为可读提示。
+     * 将调用本机 gotd/td 侧车时的底层网络异常格式化为安全可读提示，绝不向调用方透出原始异常消息。
      */
     private String formatBridgeTransportError(String baseUrl, Exception ex) {
         if (hasCause(ex, ConnectException.class)
@@ -623,22 +631,33 @@ public class TelegramRelayService {
         }
         if (hasCause(ex, SocketTimeoutException.class)
                 || hasCause(ex, ConnectTimeoutException.class)) {
-            return String.format(ExceptionMessageConstants.TELEGRAM_BRIDGE_TIMEOUT_FMT, baseUrl, formatExceptionDetail(ex));
+            return String.format(ExceptionMessageConstants.TELEGRAM_BRIDGE_TIMEOUT_SAFE_FMT, baseUrl);
         }
-        return ExceptionMessageConstants.TELEGRAM_RELAY_FAILED_PREFIX + formatExceptionDetail(ex);
+        return ExceptionMessageConstants.TELEGRAM_BRIDGE_TRANSPORT_FAILED;
     }
 
-    private String formatExceptionDetail(Throwable ex) {
-        Throwable cursor = ex;
-        Throwable last = ex;
-        while (cursor != null) {
-            if (StringUtils.hasText(cursor.getMessage())) {
-                return cursor.getClass().getSimpleName() + HttpConstants.COLON_SPACE + cursor.getMessage();
-            }
-            last = cursor;
-            cursor = (cursor.getCause() == cursor) ? null : cursor.getCause();
+    private String classifyTransportError(Throwable ex) {
+        if (hasCause(ex, SocketTimeoutException.class) || hasCause(ex, ConnectTimeoutException.class)) {
+            return ExceptionMessageConstants.SAFE_ERR_UPSTREAM_TIMEOUT;
         }
-        return last.getClass().getSimpleName();
+        if (hasCause(ex, UnknownHostException.class) || hasCause(ex, UnresolvedAddressException.class)) {
+            return ExceptionMessageConstants.SAFE_ERR_UPSTREAM_DNS;
+        }
+        if (hasCause(ex, ConnectException.class)) {
+            return ExceptionMessageConstants.SAFE_ERR_UPSTREAM_CONNECT;
+        }
+        return ExceptionMessageConstants.SAFE_ERR_UPSTREAM_TRANSPORT;
+    }
+
+    /** 脱敏日志中可能包含的 /bot<token>/ 路径片段，防止 Bot Token 落入服务端日志 */
+    private String redactBotToken(String rawMessage) {
+        if (!StringUtils.hasText(rawMessage)) {
+            return ExceptionMessageConstants.SAFE_ERR_UPSTREAM_TRANSPORT;
+        }
+        return rawMessage.replaceAll(
+                ExceptionMessageConstants.TELEGRAM_BOT_TOKEN_LOG_REGEX,
+                ExceptionMessageConstants.TELEGRAM_BOT_TOKEN_LOG_MASK
+        );
     }
 
     private boolean hasCause(Throwable ex, Class<? extends Throwable> targetType) {

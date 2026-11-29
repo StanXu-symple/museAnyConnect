@@ -38,8 +38,13 @@ public class AiDocService {
     }
 
     public String renderMarkdown(String baseUrl, boolean onlyActive) {
+        return renderMarkdown(baseUrl, onlyActive, Set.of());
+    }
+
+    /** 按可选 Profile 白名单过滤渲染 AI 文档，防止绑定了指定 Profile 的 API Key 看到其他 Profile */
+    public String renderMarkdown(String baseUrl, boolean onlyActive, Set<String> allowedProfileIds) {
         String normalizedBaseUrl = normalizeBaseUrl(baseUrl);
-        List<ConnectorProfile> activeProfiles = getActiveMaskedProfiles();
+        List<ConnectorProfile> activeProfiles = getActiveMaskedProfiles(allowedProfileIds);
         Map<String, List<ConnectorProfile>> profilesByType = groupProfilesByType(activeProfiles);
         List<AiEndpointDescriptor> endpoints = filterEndpoints(scanner.getEndpoints(), profilesByType.keySet(), onlyActive);
 
@@ -119,8 +124,13 @@ public class AiDocService {
     }
 
     public Map<String, Object> buildCatalog(String baseUrl, boolean onlyActive) {
+        return buildCatalog(baseUrl, onlyActive, Set.of());
+    }
+
+    /** 按可选 Profile 白名单过滤构建结构化 AI 接口目录 */
+    public Map<String, Object> buildCatalog(String baseUrl, boolean onlyActive, Set<String> allowedProfileIds) {
         String normalizedBaseUrl = normalizeBaseUrl(baseUrl);
-        List<ConnectorProfile> activeProfiles = getActiveMaskedProfiles();
+        List<ConnectorProfile> activeProfiles = getActiveMaskedProfiles(allowedProfileIds);
         Map<String, List<ConnectorProfile>> profilesByType = groupProfilesByType(activeProfiles);
         List<AiEndpointDescriptor> endpoints = filterEndpoints(scanner.getEndpoints(), profilesByType.keySet(), onlyActive);
 
@@ -254,9 +264,11 @@ public class AiDocService {
         return curl.toString();
     }
 
-    private List<ConnectorProfile> getActiveMaskedProfiles() {
+    private List<ConnectorProfile> getActiveMaskedProfiles(Set<String> allowedProfileIds) {
+        boolean restrictProfiles = allowedProfileIds != null && !allowedProfileIds.isEmpty();
         return connectorService.listMasked().stream()
                 .filter(ConnectorProfile::isEnabled)
+                .filter(p -> !restrictProfiles || allowedProfileIds.contains(p.getId()))
                 .toList();
     }
 

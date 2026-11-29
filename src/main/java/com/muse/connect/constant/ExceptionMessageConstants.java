@@ -116,6 +116,42 @@ public final class ExceptionMessageConstants {
             "服务端静态代理 MUSE_OUTBOUND_PROXY_URL 配置非法（%s）：仅允许 http://<主机>:<端口>（不带路径/查询参数，且禁止指向云元数据地址）";
     /** 上游响应体超过最大允许字节数提示模板 */
     public static final String OUTBOUND_RESPONSE_TOO_LARGE_FMT = "Upstream response body exceeded limit of %d bytes";
+    /** 上游传输错误分类摘要：连接失败 */
+    public static final String SAFE_ERR_UPSTREAM_CONNECT = "upstream connection error";
+    /** 上游传输错误分类摘要：请求超时 */
+    public static final String SAFE_ERR_UPSTREAM_TIMEOUT = "upstream timeout";
+    /** 上游传输错误分类摘要：DNS 解析失败 */
+    public static final String SAFE_ERR_UPSTREAM_DNS = "upstream DNS error";
+    /** 上游传输错误分类摘要：响应体超限或传输异常 */
+    public static final String SAFE_ERR_UPSTREAM_TRANSPORT = "upstream transport error";
+    /** 全局 400 非法参数脱敏提示 */
+    public static final String GLOBAL_BAD_REQUEST = "Invalid request parameter";
+    /** 全局 500 内部异常脱敏提示 */
+    public static final String GLOBAL_INTERNAL_ERROR = "Internal server error";
+    /** SSH 安全错误分类：主机密钥校验失败 */
+    public static final String SAFE_ERR_SSH_HOST_KEY = "host key verification failed";
+    /** SSH 安全错误分类：认证失败 */
+    public static final String SAFE_ERR_SSH_AUTH = "authentication failed";
+    /** SSH 安全错误分类：连接失败 */
+    public static final String SAFE_ERR_SSH_CONNECT = "connection failed";
+    /** SSH 安全错误分类：超时 */
+    public static final String SAFE_ERR_SSH_TIMEOUT = "operation timed out";
+    /** SSH 安全错误分类：远端通道/文件访问异常 */
+    public static final String SAFE_ERR_SSH_REMOTE = "remote channel or file access error";
+    /** Web 控制台 JSON 导入解析失败安全提示 */
+    public static final String WEB_JSON_IMPORT_INVALID = "JSON 格式无效，请检查导入内容";
+    /** X 载荷序列化失败安全提示 */
+    public static final String X_SERIALIZE_PAYLOAD_FAILED = "Failed to serialize X request payload";
+    /** Telegram 侧车请求超时安全提示模板（不透出底层异常细节） */
+    public static final String TELEGRAM_BRIDGE_TIMEOUT_SAFE_FMT =
+            "连接 Telegram 侧车服务超时（%s），请检查侧车状态与网络连通性";
+    /** Telegram 侧车传输失败安全提示 */
+    public static final String TELEGRAM_BRIDGE_TRANSPORT_FAILED = "Telegram 侧车通信异常，请检查服务端日志";
+    /** Telegram Bot Token 路径脱敏正则 */
+    public static final String TELEGRAM_BOT_TOKEN_LOG_REGEX = "/bot[^/\\s]+/";
+    /** Telegram Bot Token 日志脱敏替换值 */
+    public static final String TELEGRAM_BOT_TOKEN_LOG_MASK = "/bot****/";
+
     /** 密码为空异常 */
     public static final String AUTH_PASSWORD_BLANK = "Password must not be blank";
     /** PBKDF2 迭代次数下限提示前缀 */

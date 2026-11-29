@@ -79,7 +79,7 @@ public class SshAccessPolicy {
         } catch (Exception ex) {
             throw new ConnectorException(
                     errorStatus,
-                    ExceptionMessageConstants.SSH_KNOWN_HOSTS_INVALID_PREFIX + ex.getMessage()
+                    ExceptionMessageConstants.SSH_KNOWN_HOSTS_INVALID_PREFIX + "invalid OpenSSH known_hosts format"
             );
         }
     }

@@ -8,6 +8,7 @@ import com.jcraft.jsch.SftpException;
 import com.muse.connect.config.AppProperties;
 import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.HttpConstants;
+import com.muse.connect.constant.LogMessageConstants;
 import com.muse.connect.constant.RouteConstants;
 import com.muse.connect.constant.SshRelayConstants;
 import com.muse.connect.model.AuthMode;
@@ -17,6 +18,8 @@ import com.muse.connect.model.ConnectorType;
 import com.muse.connect.model.RelayResponse;
 import com.muse.connect.repository.RelayActivityBuffer;
 import com.muse.connect.security.SshAccessPolicy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -24,13 +27,19 @@ import org.springframework.util.StringUtils;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 
 @Service
 public class SshRelayService {
+
+    private static final Logger log = LoggerFactory.getLogger(SshRelayService.class);
 
     private static final int DEFAULT_SSH_PORT = 22;
     private static final int MAX_OUTPUT_BYTES = 512 * 1024;
@@ -103,7 +112,7 @@ public class SshRelayService {
             data.put(SshRelayConstants.FIELD_CONTENT, out.toString(StandardCharsets.UTF_8));
             activityBuffer.record(
                     profileId, ConnectorType.SSH,
-                    SshRelayConstants.ACTION_SFTP_READ_PREFIX + canonicalPath,
+                    SshRelayConstants.ACTION_SFTP_READ,
                     true, 200, durationMs,
                     SshRelayConstants.SUMMARY_BYTES_PREFIX + out.size()
             );
@@ -112,13 +121,15 @@ public class SshRelayService {
             throw ex;
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - start;
+            String safeReason = classifySshError(ex);
+            log.warn(LogMessageConstants.SSH_RELAY_TRANSPORT_WARN, profileId, SshRelayConstants.ACTION_SFTP_READ, ex.getMessage());
             activityBuffer.record(
                     profileId, ConnectorType.SSH,
-                    SshRelayConstants.ACTION_SFTP_READ_PREFIX + normalizedPath,
-                    false, 502, durationMs, ex.getMessage()
+                    SshRelayConstants.ACTION_SFTP_READ,
+                    false, 502, durationMs, safeReason
             );
             return RelayResponse.fail(profileId, ConnectorType.SSH, 502, durationMs,
-                    ExceptionMessageConstants.SSH_SFTP_READ_FAILED_PREFIX + ex.getMessage(), null);
+                    ExceptionMessageConstants.SSH_SFTP_READ_FAILED_PREFIX + safeReason, null);
         } finally {
             if (sftp != null && sftp.isConnected()) {
                 sftp.disconnect();
@@ -169,7 +180,7 @@ public class SshRelayService {
             data.put(SshRelayConstants.FIELD_APPEND, append);
             activityBuffer.record(
                     profileId, ConnectorType.SSH,
-                    SshRelayConstants.ACTION_SFTP_WRITE_PREFIX + canonicalTarget,
+                    SshRelayConstants.ACTION_SFTP_WRITE,
                     true, 200, durationMs,
                     SshRelayConstants.SUMMARY_BYTES_PREFIX + bytes.length
             );
@@ -178,13 +189,15 @@ public class SshRelayService {
             throw ex;
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - start;
+            String safeReason = classifySshError(ex);
+            log.warn(LogMessageConstants.SSH_RELAY_TRANSPORT_WARN, profileId, SshRelayConstants.ACTION_SFTP_WRITE, ex.getMessage());
             activityBuffer.record(
                     profileId, ConnectorType.SSH,
-                    SshRelayConstants.ACTION_SFTP_WRITE_PREFIX + normalizedPath,
-                    false, 502, durationMs, ex.getMessage()
+                    SshRelayConstants.ACTION_SFTP_WRITE,
+                    false, 502, durationMs, safeReason
             );
             return RelayResponse.fail(profileId, ConnectorType.SSH, 502, durationMs,
-                    ExceptionMessageConstants.SSH_SFTP_WRITE_FAILED_PREFIX + ex.getMessage(), null);
+                    ExceptionMessageConstants.SSH_SFTP_WRITE_FAILED_PREFIX + safeReason, null);
         } finally {
             if (sftp != null && sftp.isConnected()) {
                 sftp.disconnect();
@@ -248,9 +261,10 @@ public class SshRelayService {
             data.put(SshRelayConstants.FIELD_STDERR, stderr.toString(StandardCharsets.UTF_8));
 
             boolean ok = exitCode == 0;
+            String redactedAction = SshRelayConstants.ACTION_EXEC_PREFIX + summarizeCommandAction(command);
             activityBuffer.record(
                     profile.getId(), ConnectorType.SSH,
-                    SshRelayConstants.ACTION_EXEC_PREFIX + command,
+                    redactedAction,
                     ok, ok ? 200 : 500, durationMs,
                     SshRelayConstants.SUMMARY_EXIT_PREFIX + exitCode
             );
@@ -262,13 +276,16 @@ public class SshRelayService {
             throw ex;
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - start;
+            String redactedAction = SshRelayConstants.ACTION_EXEC_PREFIX + summarizeCommandAction(command);
+            String safeReason = classifySshError(ex);
+            log.warn(LogMessageConstants.SSH_RELAY_TRANSPORT_WARN, profile.getId(), redactedAction, ex.getMessage());
             activityBuffer.record(
                     profile.getId(), ConnectorType.SSH,
-                    SshRelayConstants.ACTION_EXEC_PREFIX + command,
-                    false, 502, durationMs, ex.getMessage()
+                    redactedAction,
+                    false, 502, durationMs, safeReason
             );
             return RelayResponse.fail(profile.getId(), ConnectorType.SSH, 502, durationMs,
-                    ExceptionMessageConstants.SSH_EXEC_FAILED_PREFIX + ex.getMessage(), null);
+                    ExceptionMessageConstants.SSH_EXEC_FAILED_PREFIX + safeReason, null);
         } finally {
             if (channel != null && channel.isConnected()) {
                 channel.disconnect();
@@ -318,6 +335,48 @@ public class SshRelayService {
 
     void enforceCommandPolicy(ConnectorConfig cfg, String command) {
         sshAccessPolicy.enforceCommandPolicy(cfg, command);
+    }
+
+    /** 将底层 JSch / 网络异常映射为固定安全分类文案，绝不把主机 IP、路径或底层异常消息直接暴露给调用方 */
+    String classifySshError(Throwable ex) {
+        Throwable cursor = ex;
+        while (cursor != null) {
+            if (cursor instanceof SocketTimeoutException) {
+                return ExceptionMessageConstants.SAFE_ERR_SSH_TIMEOUT;
+            }
+            if (cursor instanceof ConnectException || cursor instanceof UnknownHostException) {
+                return ExceptionMessageConstants.SAFE_ERR_SSH_CONNECT;
+            }
+            String msg = cursor.getMessage();
+            if (StringUtils.hasText(msg)) {
+                String lower = msg.toLowerCase(Locale.ROOT);
+                if (lower.contains("timed out") || lower.contains("timeout")) {
+                    return ExceptionMessageConstants.SAFE_ERR_SSH_TIMEOUT;
+                }
+                if (lower.contains("hostkey") || lower.contains("host key") || lower.contains("unknownhostkey")) {
+                    return ExceptionMessageConstants.SAFE_ERR_SSH_HOST_KEY;
+                }
+                if (lower.contains("auth fail") || lower.contains("auth cancel") || lower.contains("userauth")) {
+                    return ExceptionMessageConstants.SAFE_ERR_SSH_AUTH;
+                }
+            }
+            cursor = (cursor.getCause() == cursor) ? null : cursor.getCause();
+        }
+        return ExceptionMessageConstants.SAFE_ERR_SSH_REMOTE;
+    }
+
+    /** 仅提取 SSH 命令首词用于活动流水摘要，避免完整参数/路径/敏感词落入共享内存缓冲区 */
+    String summarizeCommandAction(String command) {
+        if (!StringUtils.hasText(command)) {
+            return RouteConstants.EMPTY;
+        }
+        String trimmed = command.trim();
+        int spaceIdx = trimmed.indexOf(' ');
+        String firstToken = spaceIdx > 0 ? trimmed.substring(0, spaceIdx) : trimmed;
+        int slashIdx = firstToken.lastIndexOf('/');
+        return (slashIdx >= 0 && slashIdx < firstToken.length() - 1)
+                ? firstToken.substring(slashIdx + 1)
+                : firstToken;
     }
 
     private int resolveTimeout(ConnectorConfig cfg, Integer override) {

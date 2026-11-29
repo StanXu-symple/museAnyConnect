@@ -213,4 +213,26 @@ class SshRelayPolicyTest {
                 .isInstanceOf(ConnectorException.class)
                 .satisfies(ex -> assertThat(((ConnectorException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
     }
+
+    @Test
+    void summarizesSshCommandActionWithoutExposingArguments() {
+        assertThat(service.summarizeCommandAction("ls -la /opt/secret/token.txt")).isEqualTo("ls");
+        assertThat(service.summarizeCommandAction("/usr/bin/docker ps -a")).isEqualTo("docker");
+        assertThat(service.summarizeCommandAction("uptime")).isEqualTo("uptime");
+        assertThat(service.summarizeCommandAction("   ")).isEmpty();
+    }
+
+    @Test
+    void classifiesSshExceptionsWithoutLeakingInternalHostOrPaths() {
+        assertThat(service.classifySshError(new RuntimeException("UnknownHostKey: 10.0.0.8. RSA key fingerprint is ...")))
+                .isEqualTo("host key verification failed");
+        assertThat(service.classifySshError(new RuntimeException("Auth fail for user root@10.0.0.8")))
+                .isEqualTo("authentication failed");
+        assertThat(service.classifySshError(new RuntimeException("SSH command timed out after 5000ms")))
+                .isEqualTo("operation timed out");
+        assertThat(service.classifySshError(new java.net.ConnectException("Connection refused: 10.0.0.8:22")))
+                .isEqualTo("connection failed");
+        assertThat(service.classifySshError(new RuntimeException("Permission denied on /home/secret/file")))
+                .isEqualTo("remote channel or file access error");
+    }
 }

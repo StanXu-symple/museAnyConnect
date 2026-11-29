@@ -9,6 +9,7 @@ import com.muse.connect.model.AuthMode;
 import com.muse.connect.model.ConnectorConfig;
 import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
+import com.muse.connect.repository.RelayActivityBuffer;
 import com.muse.connect.security.ApiRoutePolicy;
 import com.muse.connect.security.ApiRoutePolicy.RouteRequirement;
 import com.muse.connect.security.BootstrapCredentialsManager;
@@ -76,6 +77,9 @@ class ApiKeySecurityIntegrationTest {
 
     @Autowired
     private BootstrapCredentialsManager credentialsManager;
+
+    @Autowired
+    private RelayActivityBuffer activityBuffer;
 
     @Test
     void scansApiAccessAnnotationsAcrossAllControllersWithDefaultDeny() {
@@ -329,6 +333,87 @@ class ApiKeySecurityIntegrationTest {
             apiKeyService.deleteKey(highRateKey.record().getId());
             connectorService.delete("sec-x-one");
             connectorService.delete("sec-x-two");
+        }
+    }
+
+    @Test
+    void scopesStatsAndAiDocsByProfileAndScopeWithoutCrossProfileLeak() throws Exception {
+        connectorService.upsert(buildXProfile("stats-x-a", "Stats X A"));
+        connectorService.upsert(buildXProfile("stats-x-b", "Stats X B"));
+
+        // 写入跨 Profile、跨类型的活动流水（含 X 与 SSH 记录）
+        activityBuffer.record("stats-x-a", ConnectorType.X, "GET /2/users/me", true, 200, 12, "ok");
+        activityBuffer.record("stats-x-b", ConnectorType.X, "POST /2/tweets", true, 201, 20, "ok");
+        activityBuffer.record("stats-ssh-hidden", ConnectorType.SSH, "exec: ls", true, 200, 15, "exit=0");
+
+        // 密钥 A：仅授予 connectors:read + ai:docs 且绑定 stats-x-a（不含 relay:* 权限）
+        IssuedApiKey readOnlyKey = apiKeyService.createKey(new CreateApiKeyRequest(
+                "Stats ReadOnly Scoped",
+                List.of(ApiKeyScope.CONNECTORS_READ.getCode(), ApiKeyScope.AI_DOCS.getCode()),
+                List.of("stats-x-a"),
+                "",
+                60,
+                7
+        ));
+        // 密钥 B：授予 connectors:read + relay:x 且绑定 stats-x-a
+        IssuedApiKey xRelayKey = apiKeyService.createKey(new CreateApiKeyRequest(
+                "Stats X Relay Scoped",
+                List.of(ApiKeyScope.CONNECTORS_READ.getCode(), ApiKeyScope.RELAY_X.getCode()),
+                List.of("stats-x-a"),
+                "",
+                60,
+                7
+        ));
+
+        try {
+            // 1. 仅 connectors:read 的密钥：只看到绑定的 1 个连接器，不暴露全局 DB/JVM 指标，且 recentActivity 为空（无跨 Profile/SSH 泄漏）
+            mockMvc.perform(get("/api/stats")
+                            .with(r -> { r.setRemoteAddr("198.51.100.71"); return r; })
+                            .header(RelayAuthFilter.HEADER_NAME, readOnlyKey.plainKey()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.stats.connectorCount").value(1))
+                    .andExpect(jsonPath("$.stats.enabledCount").value(1))
+                    .andExpect(jsonPath("$.stats.dbDataBytes").value(0))
+                    .andExpect(jsonPath("$.stats.jvmUsedMemoryMb").value(0))
+                    .andExpect(jsonPath("$.stats.activityCount").value(0))
+                    .andExpect(jsonPath("$.recentActivity.length()").value(0));
+
+            // 2. 授予 relay:x 且绑定 stats-x-a 的密钥：仅看到 stats-x-a 的 X 活动，看不到 stats-x-b 或 stats-ssh-hidden
+            MvcResult xStats = mockMvc.perform(get("/api/stats")
+                            .with(r -> { r.setRemoteAddr("198.51.100.72"); return r; })
+                            .header(RelayAuthFilter.HEADER_NAME, xRelayKey.plainKey()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.stats.connectorCount").value(1))
+                    .andExpect(jsonPath("$.recentActivity.length()").value(1))
+                    .andExpect(jsonPath("$.recentActivity[0].profileId").value("stats-x-a"))
+                    .andReturn();
+            assertThat(xStats.getResponse().getContentAsString())
+                    .doesNotContain("stats-x-b")
+                    .doesNotContain("stats-ssh-hidden")
+                    .doesNotContain("exec: ls");
+
+            // 3. 绑定 stats-x-a 的密钥拉取 /api/ai/llms.txt 与 /api/ai/catalog 时同样不得泄漏 stats-x-b
+            MvcResult llms = mockMvc.perform(get("/api/ai/llms.txt")
+                            .with(r -> { r.setRemoteAddr("198.51.100.71"); return r; })
+                            .header(RelayAuthFilter.HEADER_NAME, readOnlyKey.plainKey()))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            assertThat(llms.getResponse().getContentAsString())
+                    .contains("stats-x-a")
+                    .doesNotContain("stats-x-b");
+
+            // 4. 管理员会话仍可见完整全局统计与最近活动记录
+            AdminCtx admin = loginAdmin();
+            mockMvc.perform(get("/api/stats")
+                            .cookie(admin.cookie()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.stats.connectorCount").value(2))
+                    .andExpect(jsonPath("$.stats.dbDataBytes").isNumber());
+        } finally {
+            apiKeyService.deleteKey(readOnlyKey.record().getId());
+            apiKeyService.deleteKey(xRelayKey.record().getId());
+            connectorService.delete("stats-x-a");
+            connectorService.delete("stats-x-b");
         }
     }
 

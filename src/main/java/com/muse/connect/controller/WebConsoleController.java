@@ -304,8 +304,13 @@ public class WebConsoleController {
             List<ConnectorProfile> list = objectMapper.readValue(jsonPayload, new TypeReference<>() {});
             connectorService.importAll(list);
             ra.addFlashAttribute(WebViewConstants.ATTR_MESSAGE, WebViewConstants.MSG_IMPORT_SUCCESS_FMT.formatted(list.size()));
-        } catch (Exception ex) {
+        } catch (ConnectorException ex) {
             ra.addFlashAttribute(WebViewConstants.ATTR_ERROR, ExceptionMessageConstants.WEB_JSON_IMPORT_FAILED_PREFIX + ex.getMessage());
+        } catch (Exception ex) {
+            ra.addFlashAttribute(
+                    WebViewConstants.ATTR_ERROR,
+                    ExceptionMessageConstants.WEB_JSON_IMPORT_FAILED_PREFIX + ExceptionMessageConstants.WEB_JSON_IMPORT_INVALID
+            );
         }
         return RouteConstants.REDIRECT_ROOT;
     }

@@ -76,11 +76,15 @@ public final class SshRelayConstants {
     /** 响应字段：标准错误输出 */
     public static final String FIELD_STDERR = "stderr";
 
+    /** 活动流水动作名：SFTP 读取（不记录完整远程路径以防敏感路径泄漏） */
+    public static final String ACTION_SFTP_READ = "sftp:read";
+    /** 活动流水动作名：SFTP 写入（不记录完整远程路径以防敏感路径泄漏） */
+    public static final String ACTION_SFTP_WRITE = "sftp:write";
     /** 活动流水动作前缀：SFTP 读取 */
     public static final String ACTION_SFTP_READ_PREFIX = "sftp:read ";
     /** 活动流水动作前缀：SFTP 写入 */
     public static final String ACTION_SFTP_WRITE_PREFIX = "sftp:write ";
-    /** 活动流水动作前缀：SSH 命令执行 */
+    /** 活动流水动作前缀：SSH 命令执行（仅附带脱敏后的首词命令名，不记录完整参数） */
     public static final String ACTION_EXEC_PREFIX = "exec: ";
     /** 活动流水摘要前缀：字节数 */
     public static final String SUMMARY_BYTES_PREFIX = "bytes=";

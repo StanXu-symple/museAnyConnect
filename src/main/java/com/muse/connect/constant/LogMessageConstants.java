@@ -49,4 +49,22 @@ public final class LogMessageConstants {
     /** 无法初始化 X 网页上下文告警 */
     public static final String X_WEB_CONTEXT_INIT_WARN =
             "Unable to initialize X web context from {}: {}";
+    /** X 中转上游传输异常日志 */
+    public static final String X_RELAY_TRANSPORT_WARN =
+            "X relay transport error for profile '{}' ({}): {}";
+    /** Telegram Bot 中转上游传输异常日志（已脱敏 Bot Token） */
+    public static final String TELEGRAM_BOT_TRANSPORT_WARN =
+            "Telegram Bot relay transport error for profile '{}' (method={}): {}";
+    /** Telegram 侧车传输异常日志 */
+    public static final String TELEGRAM_BRIDGE_TRANSPORT_WARN =
+            "Telegram bridge transport error (profile={}, action={}): {}";
+    /** SSH / SFTP 远端执行异常日志 */
+    public static final String SSH_RELAY_TRANSPORT_WARN =
+            "SSH/SFTP error for profile '{}' (action={}): {}";
+    /** 全局未捕获异常日志 */
+    public static final String GLOBAL_UNHANDLED_ERROR =
+            "Unhandled server exception in REST API";
+    /** 全局非法参数异常日志 */
+    public static final String GLOBAL_ILLEGAL_ARG_WARN =
+            "Rejected illegal request argument in REST API: {}";
 }

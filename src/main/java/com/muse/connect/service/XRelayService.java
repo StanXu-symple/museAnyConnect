@@ -7,6 +7,7 @@ import com.muse.connect.config.HttpClientFactory;
 import com.muse.connect.config.HttpClientFactory.OutboundHttpResponse;
 import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.HttpConstants;
+import com.muse.connect.constant.LogMessageConstants;
 import com.muse.connect.constant.RouteConstants;
 import com.muse.connect.constant.XRelayConstants;
 import com.muse.connect.model.AuthMode;
@@ -17,11 +18,17 @@ import com.muse.connect.model.RelayResponse;
 import com.muse.connect.repository.RelayActivityBuffer;
 import com.muse.connect.security.OutboundTargetPolicy;
 import com.muse.connect.security.OutboundTargetPolicy.XTargetUris;
+import org.apache.hc.client5.http.ConnectTimeoutException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +37,8 @@ import java.util.function.Function;
 
 @Service
 public class XRelayService {
+
+    private static final Logger log = LoggerFactory.getLogger(XRelayService.class);
 
     public static final String DEFAULT_BASE_URL = XRelayConstants.DEFAULT_BASE_URL;
     public static final String DEFAULT_WEB_BASE_URL = XRelayConstants.DEFAULT_WEB_BASE_URL;
@@ -342,13 +351,16 @@ public class XRelayService {
             throw ex;
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - start;
+            String action = httpMethod + HttpConstants.SPACE + normalizedPath;
+            String safeReason = classifyTransportError(ex);
+            log.warn(LogMessageConstants.X_RELAY_TRANSPORT_WARN, profile.getId(), action, ex.getMessage());
             activityBuffer.record(
                     profile.getId(), ConnectorType.X,
-                    httpMethod + HttpConstants.SPACE + normalizedPath,
-                    false, 502, durationMs, ex.getMessage()
+                    action,
+                    false, 502, durationMs, safeReason
             );
             return RelayResponse.fail(profile.getId(), ConnectorType.X, 502, durationMs,
-                    ExceptionMessageConstants.X_RELAY_FAILED_PREFIX + ex.getMessage(), null);
+                    ExceptionMessageConstants.X_RELAY_FAILED_PREFIX + safeReason, null);
         }
     }
 
@@ -473,11 +485,29 @@ public class XRelayService {
         try {
             return objectMapper.writeValueAsString(value);
         } catch (Exception ex) {
+            log.warn(LogMessageConstants.X_RELAY_TRANSPORT_WARN, "-", "serialize", ex.getMessage());
             throw new ConnectorException(
                     HttpStatus.INTERNAL_SERVER_ERROR,
-                    ExceptionMessageConstants.X_SERIALIZE_PAYLOAD_FAILED_PREFIX + ex.getMessage()
+                    ExceptionMessageConstants.X_SERIALIZE_PAYLOAD_FAILED
             );
         }
+    }
+
+    private String classifyTransportError(Throwable ex) {
+        Throwable cursor = ex;
+        while (cursor != null) {
+            if (cursor instanceof SocketTimeoutException || cursor instanceof ConnectTimeoutException) {
+                return ExceptionMessageConstants.SAFE_ERR_UPSTREAM_TIMEOUT;
+            }
+            if (cursor instanceof UnknownHostException) {
+                return ExceptionMessageConstants.SAFE_ERR_UPSTREAM_DNS;
+            }
+            if (cursor instanceof ConnectException) {
+                return ExceptionMessageConstants.SAFE_ERR_UPSTREAM_CONNECT;
+            }
+            cursor = (cursor.getCause() == cursor) ? null : cursor.getCause();
+        }
+        return ExceptionMessageConstants.SAFE_ERR_UPSTREAM_TRANSPORT;
     }
 
     private Object parseJsonOrText(String body) {

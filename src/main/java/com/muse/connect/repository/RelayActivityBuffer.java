@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.function.Predicate;
 
 /**
  * 用于保存最近中转调用记录的 JVM 定长环形缓冲区，避免审计流水写入 SQLite 导致数据库膨胀。
@@ -52,15 +53,37 @@ public class RelayActivityBuffer {
     }
 
     public List<RelayExecutionRecord> recent(int limit) {
+        return recentFiltered(limit, item -> true);
+    }
+
+    /** 按调用方可见策略（Profile 绑定与 Scope）过滤返回最近中转活动记录，防止跨 Profile 泄漏 */
+    public List<RelayExecutionRecord> recentFiltered(int limit, Predicate<RelayExecutionRecord> filter) {
         List<RelayExecutionRecord> result = new ArrayList<>(Math.min(limit, maxSize));
         int count = 0;
         for (RelayExecutionRecord item : deque) {
+            if (filter != null && !filter.test(item)) {
+                continue;
+            }
             if (count++ >= limit) {
                 break;
             }
             result.add(item);
         }
         return result;
+    }
+
+    /** 统计满足可见过滤条件的环形缓冲记录数 */
+    public int countFiltered(Predicate<RelayExecutionRecord> filter) {
+        if (filter == null) {
+            return deque.size();
+        }
+        int count = 0;
+        for (RelayExecutionRecord item : deque) {
+            if (filter.test(item)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     public int size() {

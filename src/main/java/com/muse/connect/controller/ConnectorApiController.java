@@ -12,6 +12,8 @@ import com.muse.connect.constant.SecurityConstants;
 import com.muse.connect.constant.WebViewConstants;
 import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.model.ConnectorProfile;
+import com.muse.connect.model.ConnectorType;
+import com.muse.connect.model.RelayExecutionRecord;
 import com.muse.connect.model.RelayResponse;
 import com.muse.connect.model.SystemStats;
 import com.muse.connect.repository.RelayActivityBuffer;
@@ -37,6 +39,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 @RestController
 @RequestMapping(RouteConstants.API_BASE)
@@ -227,11 +230,59 @@ public class ConnectorApiController {
     @AiEndpoint(AiDocMeta.EP_SYSTEM_STATS)
     @ApiAccess(scope = ApiKeyScope.CONNECTORS_READ)
     @GetMapping(RouteConstants.API_STATS)
-    public Map<String, Object> stats() {
+    public Map<String, Object> stats(HttpServletRequest request) {
+        if (request.getAttribute(RelayAuthFilter.REQUEST_API_KEY_ATTR) instanceof AuthenticatedPrincipal principal) {
+            // API Key 调用按 allowedProfileIds 与已授予的 relay Scope 严格隔离，
+            // 既不泄漏其他 Profile 统计与活动记录，也不暴露全局 SQLite 大小与宿主机 JVM 内存遥测
+            List<ConnectorProfile> visibleProfiles = connectorService.listMasked().stream()
+                    .filter(profile -> principal.allowedProfileIds().isEmpty()
+                            || principal.allowedProfileIds().contains(profile.getId()))
+                    .toList();
+            long visibleEnabled = visibleProfiles.stream().filter(ConnectorProfile::isEnabled).count();
+
+            Predicate<RelayExecutionRecord> activityFilter = record -> isActivityVisibleToPrincipal(record, principal);
+            List<RelayExecutionRecord> visibleActivities = activityBuffer.recentFiltered(20, activityFilter);
+            int visibleActivityCount = activityBuffer.countFiltered(activityFilter);
+
+            SystemStats scopedStats = new SystemStats(
+                    visibleProfiles.size(),
+                    visibleEnabled,
+                    0L,
+                    visibleActivityCount,
+                    activityBuffer.capacity(),
+                    0L,
+                    0L
+            );
+            return Map.of(
+                    WebViewConstants.KEY_STATS, scopedStats,
+                    WebViewConstants.KEY_RECENT_ACTIVITY, visibleActivities
+            );
+        }
+
+        // 管理员控制台会话可见完整全局运行指标与最近活动记录
         SystemStats stats = connectorService.getStats();
         return Map.of(
                 WebViewConstants.KEY_STATS, stats,
                 WebViewConstants.KEY_RECENT_ACTIVITY, activityBuffer.recent(20)
         );
+    }
+
+    private boolean isActivityVisibleToPrincipal(RelayExecutionRecord record, AuthenticatedPrincipal principal) {
+        if (record == null || principal == null) {
+            return false;
+        }
+        if (!principal.allowedProfileIds().isEmpty()
+                && !principal.allowedProfileIds().contains(record.profileId())) {
+            return false;
+        }
+        ConnectorType type = record.connectorType();
+        if (type == null) {
+            return false;
+        }
+        return switch (type) {
+            case X -> principal.scopes().contains(ApiKeyScope.RELAY_X);
+            case TELEGRAM -> principal.scopes().contains(ApiKeyScope.RELAY_TELEGRAM);
+            case SSH -> principal.scopes().contains(ApiKeyScope.RELAY_SSH);
+        };
     }
 }

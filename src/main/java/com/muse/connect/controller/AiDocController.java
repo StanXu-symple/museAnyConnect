@@ -1,10 +1,13 @@
 package com.muse.connect.controller;
 
 import com.muse.connect.aidoc.AiDocService;
+import com.muse.connect.config.RelayAuthFilter;
 import com.muse.connect.constant.HttpConstants;
 import com.muse.connect.constant.RouteConstants;
 import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.security.ApiAccess;
+import com.muse.connect.service.ApiKeyService.AuthenticatedPrincipal;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 对外暴露基于 {@code @AiApiGroup} / {@code @AiEndpoint} 注解与当前已启用连接器配置动态生成的 AI 可读接口文档。
@@ -33,17 +37,30 @@ public class AiDocController {
     }
 
     @GetMapping(value = RouteConstants.AI_LLMS_TXT, produces = HttpConstants.MIME_TEXT_MARKDOWN_UTF8)
-    public ResponseEntity<String> llmsTxt(@RequestParam(defaultValue = RouteConstants.DEFAULT_FALSE) boolean onlyActive) {
+    public ResponseEntity<String> llmsTxt(
+            @RequestParam(defaultValue = RouteConstants.DEFAULT_FALSE) boolean onlyActive,
+            HttpServletRequest request
+    ) {
         String baseUrl = ServletUriComponentsBuilder.fromCurrentContextPath().build().toUriString();
-        String markdown = aiDocService.renderMarkdown(baseUrl, onlyActive);
+        String markdown = aiDocService.renderMarkdown(baseUrl, onlyActive, resolveAllowedProfiles(request));
         return ResponseEntity.ok()
                 .contentType(TEXT_MARKDOWN_UTF8)
                 .body(markdown);
     }
 
     @GetMapping(value = RouteConstants.AI_CATALOG, produces = MediaType.APPLICATION_JSON_VALUE)
-    public Map<String, Object> catalog(@RequestParam(defaultValue = RouteConstants.DEFAULT_FALSE) boolean onlyActive) {
+    public Map<String, Object> catalog(
+            @RequestParam(defaultValue = RouteConstants.DEFAULT_FALSE) boolean onlyActive,
+            HttpServletRequest request
+    ) {
         String baseUrl = ServletUriComponentsBuilder.fromCurrentContextPath().build().toUriString();
-        return aiDocService.buildCatalog(baseUrl, onlyActive);
+        return aiDocService.buildCatalog(baseUrl, onlyActive, resolveAllowedProfiles(request));
+    }
+
+    private Set<String> resolveAllowedProfiles(HttpServletRequest request) {
+        if (request.getAttribute(RelayAuthFilter.REQUEST_API_KEY_ATTR) instanceof AuthenticatedPrincipal principal) {
+            return principal.allowedProfileIds();
+        }
+        return Set.of();
     }
 }

@@ -183,6 +183,22 @@ class TelegramBotSecurityIntegrationTest {
                             .header(RelayAuthFilter.HEADER_NAME, tgKey.plainKey()))
                     .andExpect(status().isForbidden());
 
+            // 4. 上游不可达时只返回脱敏后的分类错误，绝不泄露底层异常详情、本机端口或 Bot Token
+            mockTelegram.stop(0);
+            MvcResult failedResult = mockMvc.perform(post("/api/relay/telegram/tg-bot-default/method/getMe")
+                            .with(testClientIp())
+                            .header(RelayAuthFilter.HEADER_NAME, tgKey.plainKey())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.statusCode").value(502))
+                    .andExpect(jsonPath("$.error", containsString("upstream connection error")))
+                    .andReturn();
+            assertThat(failedResult.getResponse().getContentAsString())
+                    .doesNotContain("123:bot-test")
+                    .doesNotContain("Connection refused");
+
             // 清理测试连接器
             mockMvc.perform(delete("/api/connectors/tg-bot-default")
                             .cookie(admin.cookie())
