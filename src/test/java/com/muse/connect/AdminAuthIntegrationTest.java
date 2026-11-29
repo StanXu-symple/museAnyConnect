@@ -19,6 +19,7 @@ import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -66,9 +67,11 @@ class AdminAuthIntegrationTest {
 
         mockMvc.perform(get("/login"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("id=\"rememberCredentials\"")))
-                .andExpect(content().string(containsString("保存账号信息")))
-                .andExpect(content().string(containsString("muse_any_connect_login_cache_v1")));
+                .andExpect(content().string(containsString("data/init/credentials.properties")))
+                .andExpect(content().string(containsString("localStorage.removeItem('muse_any_connect_login_cache_v1')")))
+                .andExpect(content().string(not(containsString("id=\"rememberCredentials\""))))
+                .andExpect(content().string(not(containsString("localStorage.setItem"))))
+                .andExpect(content().string(not(containsString("环境变量安全注入"))));
 
         mockMvc.perform(get("/playground"))
                 .andExpect(status().is3xxRedirection())
