@@ -132,7 +132,7 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
 | `muse.security.lockout-minutes` | `MUSE_API_LOCKOUT_MINUTES` | `15` | API 防爆破锁定冷却时间（分钟） |
 | `muse.security.default-key-ttl-days` | `MUSE_API_DEFAULT_KEY_TTL_DAYS` | `90` | 控制台签发 API Key 的默认有效期天数（`0` 表示不过期） |
 | `muse.security.rotation-grace-hours` | `MUSE_API_ROTATION_GRACE_HOURS` | `24` | 平滑轮换 API Key 时旧密钥自动保留的宽限小时数（`0` 表示立即吊销旧密钥） |
-| `muse.relay.telegram-bridge-url` | `MUSE_TELEGRAM_BRIDGE_URL` | `http://127.0.0.1:8081` | Telegram 个人账号 `gotd/td` 侧车服务地址；出于防 SSRF 强制限制为本机 `http://127.0.0.1:<端口>`（不允许远程地址或表单/逐请求覆盖） |
+| `muse.relay.telegram-bridge-url` | `MUSE_TELEGRAM_BRIDGE_URL` | `http://127.0.0.1:8081` | Telegram 个人账号 `gotd/td` 侧车服务固定地址；出于防 SSRF 强制钉死为本机 `http://127.0.0.1:8081`（不允许修改主机、端口或表单/逐请求覆盖） |
 | `muse.relay.telegram-bridge-token` | `MUSE_TELEGRAM_BRIDGE_TOKEN` | `""` | 可选：调用侧车时附带的 `X-Bridge-Token` 共享鉴权密钥（容器内置侧车会自动同步该值） |
 | — | `MUSE_EMBEDDED_TG_BRIDGE` | `true`（仅 Docker 镜像） | 是否在容器启动时自动拉起内置 `tg-user-bridge` 侧车（仅监听 `127.0.0.1`） |
 | `muse.relay.default-timeout-ms` | `MUSE_DEFAULT_TIMEOUT_MS` | `15000` | 外部请求默认超时（毫秒） |
@@ -153,7 +153,7 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
   - Cookie 强制 `HttpOnly` + `SameSite=Lax`（HTTPS 或受信任代理 `X-Forwarded-Proto: https` 下自动开启 `Secure`），所有 Web 变更表单与管理员写操作 API 强制校验 CSRF Token。
 - **纵深防 SSRF 与出站安全锁定（Apache HttpClient 5）**：
   - **官方 HTTPS 强约束**：X 连接器仅允许直连官方 `https://api.x.com`（`BEARER_TOKEN` / `OAUTH1A`）或 `https://x.com` + `https://abs.twimg.com`（`COOKIE_AUTH`）；Telegram Bot 连接器仅允许直连官方 `https://api.telegram.org`；彻底禁止自定义第三方 `apiBaseUrl`，从根源杜绝把 Bearer / OAuth1 / Cookie / Bot Token 转发到任意目标；
-  - **本机侧车严格钉死**：Telegram 个人号 `tg-user-bridge` 侧车通道在传输层与策略层双重钉死本机精确 `127.0.0.1`（不允许 `localhost`、远程主机或任意 `bridgeUrl` 表单/逐请求覆盖），仅允许请求服务端配置的固定端口与 14 条固定 `/bridge/*` 路径白名单；
+  - **本机侧车严格钉死**：Telegram 个人号 `tg-user-bridge` 侧车通道在策略层与传输层双重钉死本机精确端点 `http://127.0.0.1:8081`（不允许 `localhost`、远程主机、任意本机其他端口或任意 `bridgeUrl` 表单/逐请求覆盖），仅允许请求 14 条固定 `/bridge/*` 路径白名单；
   - **传输层防重定向与防 DNS Rebinding**：基于 Apache HttpClient 5 显式 `disableRedirectHandling()` / `disableCookieManagement()` / `disableAuthCaching()`，公网与侧车双连接池严格隔离；公网通道通过自定义 `SafeDnsResolver` 在 TCP 建连瞬间校验所有解析 IP 均为公网可路由地址（拒绝私网、回环、链路本地 `169.254.0.0/16` 与云元数据地址），代理主机同样拦截云元数据地址，且上游响应体限制最大 8MB。
 
 ### Docker 与 GitHub Actions (GHCR) 自动构建部署（单镜像开箱即用）
@@ -210,7 +210,7 @@ MUSE_API_RATE_LIMIT_RPM=120
 
 ### Telegram 个人账号侧车 (`tg-user-bridge`) 运行与排障说明
 
-- **Docker 部署**：官方镜像已内置 `tg-user-bridge` 二进制并在容器内自动启动（默认监听 `127.0.0.1:8081`），**无需额外部署第二个容器**。出于防 SSRF 约束，侧车通道仅允许连接本机 `http://127.0.0.1:<端口>` 与固定 `/bridge/*` 路径白名单；如需修改本机端口，可同步设置 `TG_BRIDGE_PORT` 与 `MUSE_TELEGRAM_BRIDGE_URL=http://127.0.0.1:<端口>`。
+- **Docker 部署**：官方镜像已内置 `tg-user-bridge` 二进制并在容器内自动启动（固定监听 `127.0.0.1:8081`），**无需额外部署第二个容器**。出于防 SSRF 约束，侧车通道在策略层与传输层均严格钉死 `http://127.0.0.1:8081` 与固定 `/bridge/*` 路径白名单，禁止连接任意其他本机端口或外部主机。
 - **本机源码开发模式（需 Go 1.25+）**：若本机直接运行 `mvn spring-boot:run`，需另开一个终端启动侧车：
 
 ```bash
@@ -283,7 +283,7 @@ docker run -d --name muse-any-connect -p 8080:8080 -v ./data:/data muse-any-conn
     3. **导入 Telethon `StringSession`**：支持直接粘贴通过 Python `Telethon` 导出的 `StringSession` 字符串，侧车自动转换识别。
 - **支持字段**：
   - Bot 模式：`botToken`、`defaultChatId`、`parseMode`（`MarkdownV2` / `HTML` / 空）、`proxyHost`、`proxyPort`、`timeoutMs`（上游端点固定为官方 `https://api.telegram.org`，禁止自定义 `apiBaseUrl`）。
-  - 个人账号模式：`telegramApiId`、`telegramApiHash`、`telegramSession`、`telegramBridgeToken`、`defaultChatId`、`parseMode`（`HTML` / 空）、`proxyHost`（默认 HTTP CONNECT，填 `socks5://host` 支持 SOCKS5）、`proxyPort`、`timeoutMs`（仅直连本机 `http://127.0.0.1:<服务端端口>/bridge/*`，禁止自定义 `apiBaseUrl` / `bridgeUrl`）。
+  - 个人账号模式：`telegramApiId`、`telegramApiHash`、`telegramSession`、`telegramBridgeToken`、`defaultChatId`、`parseMode`（`HTML` / 空）、`proxyHost`（默认 HTTP CONNECT，填 `socks5://host` 支持 SOCKS5）、`proxyPort`、`timeoutMs`（严格直连本机固定端点 `http://127.0.0.1:8081/bridge/*`，禁止自定义 `apiBaseUrl` / `bridgeUrl` 或修改端口）。
 
 ### 4.3 SSH 远程服务器
 - **认证方式 (`authMode`)**：

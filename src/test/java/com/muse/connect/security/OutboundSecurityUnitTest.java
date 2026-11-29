@@ -1,6 +1,7 @@
 package com.muse.connect.security;
 
 import com.muse.connect.config.AppProperties;
+import com.muse.connect.config.HttpClientFactory;
 import com.muse.connect.constant.TelegramRelayConstants;
 import com.muse.connect.model.AuthMode;
 import com.muse.connect.model.ConnectorConfig;
@@ -9,6 +10,7 @@ import com.muse.connect.service.ConnectorException;
 import org.apache.hc.client5.http.DnsResolver;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -195,11 +197,22 @@ class OutboundSecurityUnitTest {
                     .isInstanceOf(ConnectorException.class);
         }
 
-        // 服务端配置本身也必须严格为 http://127.0.0.1:<port>（无路径、非 localhost、非远程 IP）
+        // 服务端配置本身也必须严格钉死为 http://127.0.0.1:8081（不允许任意 1-65535 端口、localhost、远程 IP 或附加路径）
+        assertThat(policy.parseAndValidatePinnedBridgeBase("http://127.0.0.1:8081"))
+                .isEqualTo(URI.create("http://127.0.0.1:8081"));
+        assertThat(policy.parseAndValidatePinnedBridgeBase("http://127.0.0.1:8081/"))
+                .isEqualTo(URI.create("http://127.0.0.1:8081"));
+
         for (String badConfig : new String[]{
+                "http://127.0.0.1:8080",
+                "http://127.0.0.1:8082",
+                "http://127.0.0.1:6379",
+                "http://127.0.0.1:2375",
+                "http://127.0.0.1:80",
+                "http://127.0.0.1:9999",
                 "http://localhost:8081",
                 "http://127.0.0.2:8081",
-                "http://169.254.169.254:80",
+                "http://169.254.169.254:8081",
                 "http://tg-user-bridge:8081",
                 "https://127.0.0.1:8081",
                 "http://127.0.0.1",
@@ -208,6 +221,25 @@ class OutboundSecurityUnitTest {
             assertThatThrownBy(() -> policy.parseAndValidatePinnedBridgeBase(badConfig))
                     .as("预期拒绝非法侧车配置: %s", badConfig)
                     .isInstanceOf(ConnectorException.class);
+        }
+
+        // 传输层 executeBridge 二次兜底校验：绕过策略直接传入非 8081 端口或非白名单路径也必须拒绝
+        HttpClientFactory factory = new HttpClientFactory(policy);
+        try {
+            for (String unpinnedUri : new String[]{
+                    "http://127.0.0.1:6379/bridge/me",
+                    "http://127.0.0.1:8080/bridge/me",
+                    "http://127.0.0.1:8081/health",
+                    "http://127.0.0.1:8081/bridge/me?extra=1",
+                    "http://localhost:8081/bridge/me",
+                    "https://127.0.0.1:8081/bridge/me"
+            }) {
+                assertThatThrownBy(() -> factory.executeBridge(URI.create(unpinnedUri), Map.of(), "{}", 2000))
+                        .as("预期传输层拒绝未钉死侧车 URI: %s", unpinnedUri)
+                        .isInstanceOf(IOException.class);
+            }
+        } finally {
+            factory.destroy();
         }
     }
 

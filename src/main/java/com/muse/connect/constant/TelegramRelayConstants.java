@@ -56,8 +56,12 @@ public final class TelegramRelayConstants {
     // 2. Telegram 个人账号 MTProto (gotd/td) 桥接服务常量
     // =========================================================================
 
-    /** 默认本地 gotd/td 侧车服务地址 */
-    public static final String DEFAULT_BRIDGE_URL = "http://127.0.0.1:8081";
+    /** 侧车唯一允许绑定的本机回环 IP 字面量 */
+    public static final String BRIDGE_PINNED_LOOPBACK_HOST = "127.0.0.1";
+    /** 侧车唯一允许连接的固定端口号（禁止指向本机其他敏感服务端口） */
+    public static final int BRIDGE_PINNED_PORT = 8081;
+    /** 默认本地 gotd/td 侧车服务地址（严格钉死 127.0.0.1:8081） */
+    public static final String DEFAULT_BRIDGE_URL = "http://" + BRIDGE_PINNED_LOOPBACK_HOST + ":" + BRIDGE_PINNED_PORT;
     /** 侧车服务共享鉴权请求头 */
     public static final String HEADER_BRIDGE_TOKEN = "X-Bridge-Token";
 
@@ -107,8 +111,6 @@ public final class TelegramRelayConstants {
             BRIDGE_PATH_AUTH_QR_START,
             BRIDGE_PATH_AUTH_QR_POLL
     );
-    /** 侧车唯一允许绑定的本机回环 IP 字面量 */
-    public static final String BRIDGE_PINNED_LOOPBACK_HOST = "127.0.0.1";
     /** Telegram 官方 Bot API 主机名 */
     public static final String HOST_API_TELEGRAM = "api.telegram.org";
 

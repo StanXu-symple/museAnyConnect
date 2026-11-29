@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.io.IOException;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Map;
@@ -47,6 +48,11 @@ public class OutboundTargetPolicy {
      */
     private volatile URI testLoopbackBaseUri;
 
+    /**
+     * 仅限单元测试/集成测试通过编程方式挂载的本地 127.0.0.1 侧车模拟端口（生产恒为 null，严格钉死 8081）。
+     */
+    private volatile Integer testBridgeLoopbackPort;
+
     public OutboundTargetPolicy(AppProperties appProperties) {
         this.appProperties = appProperties;
     }
@@ -65,6 +71,24 @@ public class OutboundTargetPolicy {
         this.testLoopbackBaseUri = URI.create(
                 HttpConstants.SCHEME_HTTP + "://" + TelegramRelayConstants.BRIDGE_PINNED_LOOPBACK_HOST + ":" + mockBaseUri.getPort()
         );
+    }
+
+    /** 仅测试使用：允许将本机侧车钉死端口临时指向随机测试端口；传 null 立即恢复为 8081 */
+    public void setTestBridgeLoopbackPort(Integer mockPort) {
+        if (mockPort == null) {
+            this.testBridgeLoopbackPort = null;
+            return;
+        }
+        if (mockPort < 1 || mockPort > 65535) {
+            throw new IllegalArgumentException("Test bridge port must be in 1..65535");
+        }
+        this.testBridgeLoopbackPort = mockPort;
+    }
+
+    /** 返回当前生效的侧车钉死端口（生产恒为 8081） */
+    public int getPinnedBridgePort() {
+        Integer testPort = testBridgeLoopbackPort;
+        return testPort != null ? testPort : TelegramRelayConstants.BRIDGE_PINNED_PORT;
     }
 
     public boolean isTestLoopbackActive() {
@@ -206,7 +230,7 @@ public class OutboundTargetPolicy {
     /**
      * 校验并拼装本机 Telegram 侧车 URI：
      * 1) 严格禁止任何表单或逐请求 {@code overrideBridgeUrl} 覆盖；
-     * 2) 严格钉死本机 {@code http://127.0.0.1:<port>}（端口必须来自服务端配置 {@code muse.relay.telegram-bridge-url}）；
+     * 2) 严格钉死本机 {@code http://127.0.0.1:8081}（不允许任意端口 1-65535，防止探测本机 Redis/Docker/管理端口）；
      * 3) 严格钉死路径白名单（{@link TelegramRelayConstants#ALLOWED_BRIDGE_PATHS}）。
      */
     public URI resolvePinnedBridgeUri(String bridgePath, String overrideBridgeUrl) {
@@ -223,11 +247,20 @@ public class OutboundTargetPolicy {
             );
         }
 
+        Integer testPort = testBridgeLoopbackPort;
+        if (testPort != null) {
+            return URI.create(
+                    HttpConstants.SCHEME_HTTP + HttpConstants.SCHEME_SEPARATOR
+                            + TelegramRelayConstants.BRIDGE_PINNED_LOOPBACK_HOST
+                            + HttpConstants.COLON + testPort + bridgePath
+            );
+        }
+
         URI pinnedBase = parseAndValidatePinnedBridgeBase(appProperties.getTelegramBridgeUrl());
         return URI.create(pinnedBase + bridgePath);
     }
 
-    /** 解析并校验服务端配置的侧车地址，必须精确为 http://127.0.0.1:<port>（无路径、无查询、无其他主机） */
+    /** 解析并校验服务端配置的侧车地址，必须精确为 http://127.0.0.1:8081（不允许更改端口、主机、路径或查询参数） */
     public URI parseAndValidatePinnedBridgeBase(String rawConfigUrl) {
         String raw = StringUtils.hasText(rawConfigUrl)
                 ? rawConfigUrl.trim()
@@ -244,17 +277,33 @@ public class OutboundTargetPolicy {
         }
         boolean validScheme = HttpConstants.SCHEME_HTTP.equalsIgnoreCase(uri.getScheme());
         boolean pinnedHost = TelegramRelayConstants.BRIDGE_PINNED_LOOPBACK_HOST.equals(uri.getHost());
-        int port = uri.getPort();
-        boolean validPort = port >= 1 && port <= 65535;
+        boolean pinnedPort = uri.getPort() == TelegramRelayConstants.BRIDGE_PINNED_PORT;
         boolean emptyPath = !StringUtils.hasText(uri.getRawPath()) || RouteConstants.ROOT.equals(uri.getRawPath());
-        if (!validScheme || !pinnedHost || !validPort || !emptyPath
+        if (!validScheme || !pinnedHost || !pinnedPort || !emptyPath
                 || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
             throw new ConnectorException(
                     HttpStatus.BAD_REQUEST,
                     ExceptionMessageConstants.OUTBOUND_BRIDGE_CONFIG_INVALID_FMT.formatted(raw)
             );
         }
-        return URI.create(HttpConstants.SCHEME_HTTP + "://" + TelegramRelayConstants.BRIDGE_PINNED_LOOPBACK_HOST + ":" + port);
+        return URI.create(TelegramRelayConstants.DEFAULT_BRIDGE_URL);
+    }
+
+    /**
+     * 传输层二次兜底校验：在 {@link com.muse.connect.config.HttpClientFactory#executeBridge} 发包前，
+     * 强制验证最终 URI 的协议、主机（127.0.0.1）、固定端口（生产恒为 8081）与 /bridge/* 白名单路径。
+     */
+    public void assertPinnedBridgeUri(URI uri) throws IOException {
+        if (uri == null
+                || !HttpConstants.SCHEME_HTTP.equalsIgnoreCase(uri.getScheme())
+                || !TelegramRelayConstants.BRIDGE_PINNED_LOOPBACK_HOST.equals(uri.getHost())
+                || uri.getPort() != getPinnedBridgePort()
+                || !TelegramRelayConstants.ALLOWED_BRIDGE_PATHS.contains(uri.getRawPath())
+                || uri.getRawUserInfo() != null
+                || uri.getRawQuery() != null
+                || uri.getRawFragment() != null) {
+            throw new IOException(ExceptionMessageConstants.OUTBOUND_BRIDGE_URI_NOT_PINNED_PREFIX + uri);
+        }
     }
 
     /** 校验代理主机地址，禁止指向云元数据域名或 169.254.0.0/16 / fe80::/10 链路本地段 */

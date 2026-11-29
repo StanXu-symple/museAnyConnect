@@ -87,7 +87,7 @@ public class HttpClientFactory implements DisposableBean {
     }
 
     /**
-     * 通过本机侧车专用直连通道执行出站 POST 请求（仅允许精确 127.0.0.1，永不跟随重定向，永不走业务代理）。
+     * 通过本机侧车专用直连通道执行出站 POST 请求（严格钉死 127.0.0.1、固定端口与 /bridge/* 白名单路径，永不跟随重定向，永不走业务代理）。
      */
     public OutboundHttpResponse executeBridge(
             URI uri,
@@ -95,6 +95,7 @@ public class HttpClientFactory implements DisposableBean {
             String jsonBody,
             int timeoutMs
     ) throws IOException {
+        targetPolicy.assertPinnedBridgeUri(uri);
         return executeWithClient(
                 bridgeClient,
                 HttpConstants.METHOD_POST,

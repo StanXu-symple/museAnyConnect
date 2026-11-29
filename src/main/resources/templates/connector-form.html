@@ -489,8 +489,8 @@ function syncFormFields() {
             if (fixedEndpointLabel) fixedEndpointLabel.textContent = '固定官方 HTTPS 端点（不可自定义）';
             fixedEndpointDisplay.value = 'https://x.com';
         } else if (type === 'TELEGRAM' && mode === 'USER_SESSION') {
-            if (fixedEndpointLabel) fixedEndpointLabel.textContent = '本机侧车固定通道（钉死 127.0.0.1 端口与 /bridge/* 路径）';
-            fixedEndpointDisplay.value = 'http://127.0.0.1:<服务端配置端口>/bridge/*';
+            if (fixedEndpointLabel) fixedEndpointLabel.textContent = '本机侧车固定通道（钉死 127.0.0.1:8081 与 /bridge/* 路径）';
+            fixedEndpointDisplay.value = 'http://127.0.0.1:8081/bridge/*';
         } else if (type === 'TELEGRAM') {
             if (fixedEndpointLabel) fixedEndpointLabel.textContent = '固定官方 HTTPS 端点（不可自定义）';
             fixedEndpointDisplay.value = 'https://api.telegram.org';

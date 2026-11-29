@@ -12,20 +12,20 @@ import com.muse.connect.model.ConnectorConfig;
 import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
 import com.muse.connect.security.BootstrapCredentialsManager;
+import com.muse.connect.security.OutboundTargetPolicy;
 import com.muse.connect.service.ApiKeyService;
 import com.muse.connect.service.ApiKeyService.CreateApiKeyRequest;
 import com.muse.connect.service.ApiKeyService.IssuedApiKey;
 import com.sun.net.httpserver.HttpServer;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -79,21 +79,12 @@ class TelegramUserRelayIntegrationTest {
     @Autowired
     private AppProperties appProperties;
 
-    @DynamicPropertySource
-    static void registerPinnedBridgeUrl(DynamicPropertyRegistry registry) {
-        ensureMockBridgeStarted();
-        registry.add("muse.relay.telegram-bridge-url", () -> mockBridgeUrl);
-    }
+    @Autowired
+    private OutboundTargetPolicy targetPolicy;
 
-    static synchronized void ensureMockBridgeStarted() {
-        if (mockBridge != null) {
-            return;
-        }
-        try {
-            mockBridge = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        } catch (IOException ex) {
-            throw new IllegalStateException("无法启动本机模拟侧车服务", ex);
-        }
+    @BeforeAll
+    static void startMockBridge() throws IOException {
+        mockBridge = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         mockBridge.createContext("/bridge/", exchange -> {
             String path = exchange.getRequestURI().getPath();
             String token = exchange.getRequestHeaders().getFirst(TelegramRelayConstants.HEADER_BRIDGE_TOKEN);
@@ -168,6 +159,7 @@ class TelegramUserRelayIntegrationTest {
         ));
         String apiKey = issuedKey.plainKey();
 
+        targetPolicy.setTestBridgeLoopbackPort(mockBridge.getAddress().getPort());
         try {
             // 1. 管理员会话创建 USER_SESSION 连接器并校验敏感凭据全部脱敏
             ConnectorProfile profile = new ConnectorProfile();
@@ -364,6 +356,7 @@ class TelegramUserRelayIntegrationTest {
                             .header(RelayAuthFilter.CSRF_HEADER_NAME, admin.csrf()))
                     .andExpect(status().isOk());
         } finally {
+            targetPolicy.setTestBridgeLoopbackPort(null);
             apiKeyService.deleteKey(issuedKey.record().getId());
         }
     }
@@ -380,7 +373,7 @@ class TelegramUserRelayIntegrationTest {
                         .content("{\"apiId\":123456,\"apiHash\":\"hash-secret\",\"phone\":\"+8613800138000\",\"bridgeUrl\":\"149.154.167.50:443\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error", containsString("tg-user-bridge")))
-                .andExpect(jsonPath("$.error", containsString("127.0.0.1")));
+                .andExpect(jsonPath("$.error", containsString("127.0.0.1:8081")));
 
         mockMvc.perform(post("/api/connectors/telegram/auth/start")
                         .cookie(admin.cookie())
@@ -388,16 +381,30 @@ class TelegramUserRelayIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"apiId\":123456,\"apiHash\":\"hash-secret\",\"phone\":\"+8613800138000\",\"bridgeUrl\":\"http://169.254.169.254/\"}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error", containsString("127.0.0.1")));
+                .andExpect(jsonPath("$.error", containsString("127.0.0.1:8081")));
 
-        // 2. 本机 127.0.0.1 侧车未启动导致连接被拒绝时，应返回可读提示而非模糊异常
+        // 2. 服务端配置指向本机非 8081 端口（如 6379）时必须返回 400 拦截，不允许探测本机其他端口
+        String originalBridgeUrl = appProperties.getTelegramBridgeUrl();
+        appProperties.setTelegramBridgeUrl("http://127.0.0.1:6379");
+        try {
+            mockMvc.perform(post("/api/connectors/telegram/auth/start")
+                            .cookie(admin.cookie())
+                            .header(RelayAuthFilter.CSRF_HEADER_NAME, admin.csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"apiId\":123456,\"apiHash\":\"hash-secret\",\"phone\":\"+8613800138000\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error", containsString("127.0.0.1:8081")));
+        } finally {
+            appProperties.setTelegramBridgeUrl(originalBridgeUrl);
+        }
+
+        // 3. 本机侧车未启动导致连接被拒绝时，应返回可读提示而非模糊异常
         int closedPort;
         try (ServerSocket socket = new ServerSocket(0)) {
             closedPort = socket.getLocalPort();
         }
         String closedBridgeUrl = "http://127.0.0.1:" + closedPort;
-        String originalBridgeUrl = appProperties.getTelegramBridgeUrl();
-        appProperties.setTelegramBridgeUrl(closedBridgeUrl);
+        targetPolicy.setTestBridgeLoopbackPort(closedPort);
         try {
             mockMvc.perform(post("/api/connectors/telegram/auth/start")
                             .cookie(admin.cookie())
@@ -408,7 +415,7 @@ class TelegramUserRelayIntegrationTest {
                     .andExpect(jsonPath("$.error", containsString("无法连接 Telegram 侧车服务")))
                     .andExpect(jsonPath("$.error", containsString(closedBridgeUrl)));
         } finally {
-            appProperties.setTelegramBridgeUrl(originalBridgeUrl);
+            targetPolicy.setTestBridgeLoopbackPort(null);
         }
     }
 

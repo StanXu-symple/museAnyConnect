@@ -88,12 +88,14 @@ public final class ExceptionMessageConstants {
             "不允许自定义非官方 API Base URL（%s）；该连接器仅允许直连官方 HTTPS 端点: %s";
     /** 禁止覆盖本机侧车地址提示 */
     public static final String OUTBOUND_BRIDGE_OVERRIDE_FORBIDDEN =
-            "不允许自定义或逐请求覆盖 tg-user-bridge 侧车地址；侧车仅允许连接服务端配置的本机 127.0.0.1 固定端口";
-    /** 侧车服务端配置必须钉死本机 127.0.0.1 与端口提示模板 */
+            "不允许自定义或逐请求覆盖 tg-user-bridge 侧车地址；侧车仅允许连接本机固定端点 http://127.0.0.1:8081";
+    /** 侧车服务端配置必须钉死本机 127.0.0.1:8081 提示模板 */
     public static final String OUTBOUND_BRIDGE_CONFIG_INVALID_FMT =
-            "tg-user-bridge 侧车配置非法（%s）：仅允许 http://127.0.0.1:<端口>（不带路径或查询参数）";
+            "tg-user-bridge 侧车配置非法（%s）：仅允许固定本机端点 http://127.0.0.1:8081（禁止修改主机、端口或附加路径）";
     /** 侧车请求路径不在白名单内提示前缀 */
     public static final String OUTBOUND_BRIDGE_PATH_FORBIDDEN_PREFIX = "不允许访问未在白名单内的侧车路径: ";
+    /** 侧车传输层二次校验发现未钉死目标 URI 提示前缀 */
+    public static final String OUTBOUND_BRIDGE_URI_NOT_PINNED_PREFIX = "Bridge transport rejected unpinned URI: ";
     /** 不允许的 HTTP 方法提示前缀 */
     public static final String OUTBOUND_HTTP_METHOD_NOT_ALLOWED_PREFIX = "Unsupported HTTP method: ";
     /** 非法的出站请求路径提示前缀 */

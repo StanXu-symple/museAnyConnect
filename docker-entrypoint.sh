@@ -35,12 +35,12 @@ BRIDGE_URL="${MUSE_TELEGRAM_BRIDGE_URL:-http://127.0.0.1:8081}"
 BRIDGE_PID=""
 JAVA_PID=""
 
-# 判断是否指向本容器回环地址；若用户显式配置了外部侧车地址则跳过内置拉起
+# 仅允许在启用内置侧车且目标严格为固定本机端点 http://127.0.0.1:8081 时拉起侧车
 should_start_embedded_bridge() {
     [ "$EMBEDDED_BRIDGE" = "true" ] || return 1
     [ -x /app/tg-user-bridge ] || return 1
     case "$BRIDGE_URL" in
-        http://127.0.0.1:*|http://localhost:*|https://127.0.0.1:*|https://localhost:*)
+        http://127.0.0.1:8081|http://127.0.0.1:8081/)
             return 0
             ;;
         *)
@@ -61,8 +61,8 @@ cleanup() {
 trap cleanup TERM INT
 
 if should_start_embedded_bridge; then
-    export TG_BRIDGE_HOST="${TG_BRIDGE_HOST:-127.0.0.1}"
-    export TG_BRIDGE_PORT="${TG_BRIDGE_PORT:-8081}"
+    export TG_BRIDGE_HOST="127.0.0.1"
+    export TG_BRIDGE_PORT="8081"
     /app/tg-user-bridge &
     BRIDGE_PID=$!
 fi
