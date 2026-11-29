@@ -89,6 +89,10 @@ public class AdminAuthService {
         return properties.isAllowRawExport();
     }
 
+    public boolean isForceSecureCookie() {
+        return properties.isForceSecureCookie();
+    }
+
     public Duration getSessionTtl() {
         return Duration.ofMinutes(properties.getSessionTtlMinutes());
     }

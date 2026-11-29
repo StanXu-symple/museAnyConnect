@@ -84,9 +84,10 @@ public class AuthController {
         String safeNext = resolveNext(next);
 
         if (result.status() == AuthResult.Status.SUCCESS && result.session() != null) {
+            boolean secureCookie = adminAuthService.isForceSecureCookie() || clientIpResolver.isSecureRequest(request);
             ResponseCookie cookie = ResponseCookie.from(RelayAuthFilter.SESSION_COOKIE_NAME, result.session().id())
                     .httpOnly(true)
-                    .secure(clientIpResolver.isSecureRequest(request))
+                    .secure(secureCookie)
                     .path(RouteConstants.ROOT)
                     .sameSite(SecurityConstants.COOKIE_SAME_SITE_LAX)
                     .maxAge(adminAuthService.getSessionTtl())
@@ -111,7 +112,8 @@ public class AuthController {
     @PostMapping(RouteConstants.LOGOUT)
     public String logout(HttpServletRequest request, HttpServletResponse response) {
         RelayAuthFilter.extractSessionCookie(request).ifPresent(adminAuthService::invalidateSession);
-        RelayAuthFilter.clearSessionCookie(request, response, clientIpResolver.isSecureRequest(request));
+        boolean secureCookie = adminAuthService.isForceSecureCookie() || clientIpResolver.isSecureRequest(request);
+        RelayAuthFilter.clearSessionCookie(request, response, secureCookie);
         return adminAuthService.isEnabled() ? RouteConstants.REDIRECT_LOGIN_LOGGED_OUT : RouteConstants.REDIRECT_ROOT;
     }
 

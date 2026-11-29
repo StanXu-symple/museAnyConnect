@@ -77,7 +77,7 @@ public class RelayAuthFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain
     ) throws ServletException, IOException {
-        applySecurityHeaders(response);
+        applySecurityHeaders(request, response);
 
         String path = request.getRequestURI();
         if (isPublicPath(path)) {
@@ -259,10 +259,14 @@ public class RelayAuthFilter extends OncePerRequestFilter {
         response.addHeader(HttpHeaders.SET_COOKIE, cleared.toString());
     }
 
-    private void applySecurityHeaders(HttpServletResponse response) {
+    private void applySecurityHeaders(HttpServletRequest request, HttpServletResponse response) {
         response.setHeader(SecurityConstants.HEADER_CONTENT_TYPE_OPTIONS, SecurityConstants.VALUE_NOSNIFF);
         response.setHeader(SecurityConstants.HEADER_FRAME_OPTIONS, SecurityConstants.VALUE_DENY);
         response.setHeader(SecurityConstants.HEADER_REFERRER_POLICY, SecurityConstants.VALUE_SAME_ORIGIN);
+        response.setHeader(SecurityConstants.HEADER_CSP, SecurityConstants.VALUE_CSP);
+        if (adminAuthService.isForceSecureCookie() || clientIpResolver.isSecureRequest(request)) {
+            response.setHeader(SecurityConstants.HEADER_HSTS, SecurityConstants.VALUE_HSTS);
+        }
     }
 
     private void writeJsonError(HttpServletResponse response, int status, String message) throws IOException {

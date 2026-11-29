@@ -76,6 +76,17 @@ public final class SecurityConstants {
     public static final String HEADER_REFERRER_POLICY = "Referrer-Policy";
     /** 同源来源策略响应头值 */
     public static final String VALUE_SAME_ORIGIN = "same-origin";
+    /** 内容安全策略响应头名称 */
+    public static final String HEADER_CSP = "Content-Security-Policy";
+    /** 内容安全策略响应头值（仅允许同源资源与连接，禁止外部脚本、插件、iframe 嵌套与外站表单提交） */
+    public static final String VALUE_CSP =
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                    + "img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; "
+                    + "form-action 'self'; frame-ancestors 'none'";
+    /** HSTS 强制 HTTPS 传输安全响应头名称 */
+    public static final String HEADER_HSTS = "Strict-Transport-Security";
+    /** HSTS 响应头值（有效期 1 年，含子域） */
+    public static final String VALUE_HSTS = "max-age=31536000; includeSubDomains";
     /** 禁止缓存响应头值 */
     public static final String VALUE_NO_STORE = "no-store";
     /** 会话 Cookie 的 SameSite 策略值 */

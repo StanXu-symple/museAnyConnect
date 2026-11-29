@@ -19,6 +19,8 @@ public class AuthProperties {
     private int maxSessions = 64;
     /** 默认禁止明文导出连接器凭据，需显式开启 MUSE_ALLOW_RAW_EXPORT=true */
     private boolean allowRawExport = false;
+    /** 是否强制对会话 Cookie 启用 Secure 属性并下发 HSTS（生产纯 HTTPS 部署建议开启 MUSE_AUTH_FORCE_SECURE_COOKIE=true） */
+    private boolean forceSecureCookie = false;
 
     public String getUsername() {
         return username;
@@ -66,6 +68,14 @@ public class AuthProperties {
 
     public void setAllowRawExport(boolean allowRawExport) {
         this.allowRawExport = allowRawExport;
+    }
+
+    public boolean isForceSecureCookie() {
+        return forceSecureCookie;
+    }
+
+    public void setForceSecureCookie(boolean forceSecureCookie) {
+        this.forceSecureCookie = forceSecureCookie;
     }
 
     private int clamp(int value, int min, int max, int fallback) {

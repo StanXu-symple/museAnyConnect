@@ -1,7 +1,9 @@
 package com.muse.connect;
 
 import com.muse.connect.TestCredentialsHelper.Credentials;
+import com.muse.connect.config.AuthProperties;
 import com.muse.connect.config.RelayAuthFilter;
+import com.muse.connect.constant.SecurityConstants;
 import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.security.BootstrapCredentialsManager;
 import com.muse.connect.service.ApiKeyService;
@@ -54,6 +56,9 @@ class AdminAuthIntegrationTest {
 
     @Autowired
     private ApiKeyService apiKeyService;
+
+    @Autowired
+    private AuthProperties authProperties;
 
     @Test
     void protectsWebAndApiWithLoginCsrfRateLimitAndApiKey() throws Exception {
@@ -219,6 +224,72 @@ class AdminAuthIntegrationTest {
                 .andExpect(redirectedUrl("/login"));
         } finally {
             apiKeyService.deleteKey(issued.record().getId());
+        }
+    }
+
+    @Test
+    void sendsCspAndConditionalHstsAndSecureCookie() throws Exception {
+        Credentials creds = TestCredentialsHelper.read(credentialsManager);
+
+        // 1. 默认明文 HTTP：始终下发 CSP，不下发 HSTS，登录 Cookie 不强制带 Secure
+        mockMvc.perform(get("/login"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(SecurityConstants.HEADER_CSP, SecurityConstants.VALUE_CSP))
+                .andExpect(header().doesNotExist(SecurityConstants.HEADER_HSTS));
+
+        MvcResult plainLogin = mockMvc.perform(post("/login")
+                        .with(req -> {
+                            req.setRemoteAddr("198.51.100.88");
+                            return req;
+                        })
+                        .param("username", creds.username())
+                        .param("password", creds.password()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string(SecurityConstants.HEADER_CSP, SecurityConstants.VALUE_CSP))
+                .andExpect(header().doesNotExist(SecurityConstants.HEADER_HSTS))
+                .andReturn();
+        String plainSetCookie = plainLogin.getResponse().getHeader(HttpHeaders.SET_COOKIE);
+        assertThat(plainSetCookie).isNotNull();
+        assertThat(plainSetCookie).contains("HttpOnly", "SameSite=Lax");
+        assertThat(plainSetCookie).doesNotContain("Secure");
+
+        // 2. HTTPS 请求：自动下发 HSTS，且登录 Cookie 自动携带 Secure
+        MvcResult httpsLogin = mockMvc.perform(post("/login")
+                        .with(req -> {
+                            req.setRemoteAddr("198.51.100.89");
+                            req.setSecure(true);
+                            return req;
+                        })
+                        .param("username", creds.username())
+                        .param("password", creds.password()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string(SecurityConstants.HEADER_CSP, SecurityConstants.VALUE_CSP))
+                .andExpect(header().string(SecurityConstants.HEADER_HSTS, SecurityConstants.VALUE_HSTS))
+                .andReturn();
+        String httpsSetCookie = httpsLogin.getResponse().getHeader(HttpHeaders.SET_COOKIE);
+        assertThat(httpsSetCookie).isNotNull();
+        assertThat(httpsSetCookie).contains("HttpOnly", "SameSite=Lax", "Secure");
+
+        // 3. 显式开启 forceSecureCookie=true 后：即使直连为明文 HTTP，也强制下发 HSTS 与 Secure Cookie
+        boolean previousForceSecure = authProperties.isForceSecureCookie();
+        authProperties.setForceSecureCookie(true);
+        try {
+            MvcResult forcedLogin = mockMvc.perform(post("/login")
+                            .with(req -> {
+                                req.setRemoteAddr("198.51.100.90");
+                                return req;
+                            })
+                            .param("username", creds.username())
+                            .param("password", creds.password()))
+                    .andExpect(status().is3xxRedirection())
+                    .andExpect(header().string(SecurityConstants.HEADER_CSP, SecurityConstants.VALUE_CSP))
+                    .andExpect(header().string(SecurityConstants.HEADER_HSTS, SecurityConstants.VALUE_HSTS))
+                    .andReturn();
+            String forcedSetCookie = forcedLogin.getResponse().getHeader(HttpHeaders.SET_COOKIE);
+            assertThat(forcedSetCookie).isNotNull();
+            assertThat(forcedSetCookie).contains("HttpOnly", "SameSite=Lax", "Secure");
+        } finally {
+            authProperties.setForceSecureCookie(previousForceSecure);
         }
     }
 
