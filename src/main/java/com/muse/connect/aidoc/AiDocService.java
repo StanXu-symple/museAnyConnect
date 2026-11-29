@@ -290,10 +290,17 @@ public class AiDocService {
         if (profile.getType() == ConnectorType.SSH) {
             String prefixes = StringUtils.hasText(cfg.getAllowedCommandPrefixes())
                     ? AiDocConstants.CONSTRAINT_SSH_PREFIXES + cfg.getAllowedCommandPrefixes()
-                    : AiDocConstants.CONSTRAINT_SSH_ALL_ALLOWED;
+                    : AiDocConstants.CONSTRAINT_SSH_NONE_ALLOWED;
+            String sftpSummary = StringUtils.hasText(cfg.getAllowedSftpRoots())
+                    ? AiDocConstants.CONSTRAINT_SSH_SFTP_ROOTS_PREFIX + cfg.getAllowedSftpRoots()
+                            + (Boolean.TRUE.equals(cfg.getAllowSftpWrite())
+                                    ? AiDocConstants.CONSTRAINT_SSH_SFTP_READ_WRITE
+                                    : AiDocConstants.CONSTRAINT_SSH_SFTP_READ_ONLY)
+                    : AiDocConstants.CONSTRAINT_SSH_SFTP_DISABLED;
             return AiDocConstants.CONSTRAINT_SSH_PORT_PREFIX
                     + (cfg.getPort() != null ? cfg.getPort() : 22)
-                    + AiDocConstants.CONSTRAINT_SEMICOLON_SPACE + prefixes;
+                    + AiDocConstants.CONSTRAINT_SEMICOLON_SPACE + prefixes
+                    + AiDocConstants.CONSTRAINT_SEMICOLON_SPACE + sftpSummary;
         }
         if (profile.getType() == ConnectorType.TELEGRAM) {
             return StringUtils.hasText(cfg.getDefaultChatId())

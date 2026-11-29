@@ -370,8 +370,16 @@
                         <input id="sshUser" type="text" class="form-control mono" th:field="*{config.username}" placeholder="ubuntu / root">
                     </div>
                     <div class="form-group">
-                        <label for="allowedCommandPrefixes">允许命令前缀白名单（可选，逗号分隔）</label>
-                        <input id="allowedCommandPrefixes" type="text" class="form-control mono" th:field="*{config.allowedCommandPrefixes}" placeholder="例如：ls,df,uname,docker ps（留空不限制）">
+                        <label for="allowedCommandPrefixes">允许命令前缀白名单 *（必填，逗号分隔，默认拒绝未授权命令）</label>
+                        <input id="allowedCommandPrefixes" type="text" class="form-control mono" th:field="*{config.allowedCommandPrefixes}" placeholder="例如：ls,df,uname,uptime,docker ps（禁止 sh/bash/sudo 等高危命令）">
+                    </div>
+                    <div class="form-group">
+                        <label for="allowedSftpRoots">SFTP 允许访问的绝对目录白名单（可选，逗号分隔，留空默认禁用 SFTP）</label>
+                        <input id="allowedSftpRoots" type="text" class="form-control mono" th:field="*{config.allowedSftpRoots}" placeholder="例如：/var/log/app,/opt/muse/work（禁止 /、/etc、/root、.ssh）">
+                    </div>
+                    <div class="form-group" style="flex-direction: row; align-items: center; gap: 10px; align-self: end;">
+                        <input id="allowSftpWrite" type="checkbox" th:field="*{config.allowSftpWrite}">
+                        <label for="allowSftpWrite" style="margin: 0;">允许 SFTP 写入远程文件（默认关闭，需同时配置上方目录白名单）</label>
                     </div>
                 </div>
 
@@ -481,6 +489,11 @@ function syncFormFields() {
     toggle('httpBaseUrlWrap', type !== 'SSH');
     toggle('proxyHostWrap', type !== 'SSH');
     toggle('proxyPortWrap', type !== 'SSH');
+
+    const sshAllowlistInput = document.getElementById('allowedCommandPrefixes');
+    if (sshAllowlistInput) {
+        sshAllowlistInput.required = (type === 'SSH');
+    }
 
     const fixedEndpointDisplay = document.getElementById('fixedEndpointDisplay');
     const fixedEndpointLabel = document.getElementById('fixedEndpointLabel');

@@ -289,7 +289,11 @@ docker run -d --name muse-any-connect -p 8080:8080 -v ./data:/data muse-any-conn
 - **认证方式 (`authMode`)**：
   - `PASSWORD`：`host`、`port`、`username`、`password`。
   - `PRIVATE_KEY`：`host`、`port`、`username`、`privateKey`（PEM / OpenSSH 私钥文本，可通过 `ssh-keygen -t ed25519` 生成并将 `.pub` 部署到目标机 `~/.ssh/authorized_keys`）、可选 `passphrase`。
-- **安全与附加字段**：`timeoutMs`、`strictHostKeyChecking`（默认 `false`）、`allowedCommandPrefixes`（可选逗号分隔命令白名单前缀，例如 `ls,df,uname,docker ps`；留空则允许所有命令）。
+- **安全与附加字段**：
+  - `allowedCommandPrefixes`（**必填**，逗号分隔命令前缀白名单，例如 `ls,df,uname,uptime,docker ps`；采用默认拒绝策略，运行时若为空直接返回 `403`，禁止通配符与 `sh`/`bash`/`sudo`/`python`/`find`/`tar` 等高危解释器/提权命令，并拦截 `;`、`&`、`|`、`>`、`<`、`$`、`` ` ``、`\` 及控制字符）；
+  - `allowedSftpRoots`（可选，逗号分隔绝对目录白名单，例如 `/var/log/app,/opt/muse/work`；**留空默认禁止全部 SFTP 读写**，禁止 `/`、`/etc`、`/root`、`.ssh` 等系统/敏感路径，且运行时通过远端 `realpath` 二次校验防御符号链接逃逸）；
+  - `allowSftpWrite`（默认 `false` 关闭；仅在显式开启且配置了 `allowedSftpRoots` 时允许 SFTP 写入）；
+  - `timeoutMs`、`strictHostKeyChecking`（默认 `false`）。
 
 ---
 

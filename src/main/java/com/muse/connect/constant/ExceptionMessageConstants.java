@@ -305,9 +305,36 @@ public final class ExceptionMessageConstants {
     public static final String SSH_EXEC_FAILED_PREFIX = "SSH exec failed: ";
     /** SSH 私钥缺失 */
     public static final String SSH_PRIVATE_KEY_MISSING = "SSH privateKey is missing";
-    /** 启用白名单时禁止 Shell 链式操作符 */
+    /** SSH 命令白名单未配置（保存/导入阶段强制必填） */
+    public static final String SSH_ALLOWLIST_REQUIRED_CONFIG =
+            "SSH 连接器必须配置 allowedCommandPrefixes（允许执行的命令前缀白名单，例如 ls,df,uname,uptime），默认禁止任意命令执行";
+    /** SSH 命令白名单包含非法字符或通配符提示模板 */
+    public static final String SSH_ALLOWLIST_PREFIX_INVALID_FMT =
+            "SSH 命令白名单包含非法条目（%s）：不允许通配符或 Shell 元字符";
+    /** SSH 命令白名单包含高危解释器或提权命令提示模板 */
+    public static final String SSH_ALLOWLIST_EXECUTABLE_FORBIDDEN_FMT =
+            "SSH 命令白名单禁止配置高危 Shell/解释器/提权命令（%s），请仅放行最小必要运维指令";
+    /** SSH 运行时未配置命令白名单默认拒绝（Fail-Closed） */
+    public static final String SSH_ALLOWLIST_REQUIRED_RUNTIME =
+            "SSH exec blocked: allowedCommandPrefixes is not configured (default-deny policy)";
+    /** 禁止 Shell 链式、后台、重定向与控制字符 */
     public static final String SSH_CHAINING_BLOCKED =
-            "Shell chaining operators are blocked when allowedCommandPrefixes is configured";
+            "Shell chaining, redirection, variable expansion, or control characters are blocked";
     /** 命令不在白名单允许前缀范围内 */
     public static final String SSH_COMMAND_NOT_ALLOWED = "Command not allowed by allowedCommandPrefixes policy";
+    /** SFTP 目录白名单格式或路径非法提示模板 */
+    public static final String SSH_SFTP_ROOT_INVALID_FMT =
+            "SSH SFTP 目录白名单配置非法（%s）：必须为规范化绝对路径，禁止 '/'、'..'、'~'、敏感目录或系统关键目录";
+    /** 开启 SFTP 写入前必须先配置 allowedSftpRoots */
+    public static final String SSH_SFTP_WRITE_REQUIRES_ROOTS =
+            "启用 SFTP 写入权限（allowSftpWrite=true）前，必须先配置 allowedSftpRoots 绝对目录白名单";
+    /** 未配置 SFTP 目录白名单时默认禁止 SFTP 读写 */
+    public static final String SSH_SFTP_DISABLED_NO_ROOTS =
+            "SFTP access is disabled: configure allowedSftpRoots on this SSH connector first";
+    /** 未开启 SFTP 写入权限时禁止写入 */
+    public static final String SSH_SFTP_WRITE_DISABLED =
+            "SFTP write is disabled by default on this SSH connector (allowSftpWrite=false)";
+    /** SFTP 目标路径越界或命中敏感路径拦截提示前缀 */
+    public static final String SSH_SFTP_PATH_NOT_ALLOWED_PREFIX =
+            "SFTP remotePath is outside allowedSftpRoots or targets a protected path: ";
 }

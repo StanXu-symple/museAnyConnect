@@ -12,6 +12,7 @@ import com.muse.connect.model.SystemStats;
 import com.muse.connect.repository.ConnectorProfileRepository;
 import com.muse.connect.repository.RelayActivityBuffer;
 import com.muse.connect.security.OutboundTargetPolicy;
+import com.muse.connect.security.SshAccessPolicy;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -30,6 +31,7 @@ public class ConnectorService {
     private final TelegramRelayService telegramRelayService;
     private final SshRelayService sshRelayService;
     private final OutboundTargetPolicy outboundTargetPolicy;
+    private final SshAccessPolicy sshAccessPolicy;
 
     public ConnectorService(
             ConnectorProfileRepository repository,
@@ -37,7 +39,8 @@ public class ConnectorService {
             @Lazy XRelayService xRelayService,
             @Lazy TelegramRelayService telegramRelayService,
             @Lazy SshRelayService sshRelayService,
-            OutboundTargetPolicy outboundTargetPolicy
+            OutboundTargetPolicy outboundTargetPolicy,
+            SshAccessPolicy sshAccessPolicy
     ) {
         this.repository = repository;
         this.activityBuffer = activityBuffer;
@@ -45,6 +48,7 @@ public class ConnectorService {
         this.telegramRelayService = telegramRelayService;
         this.sshRelayService = sshRelayService;
         this.outboundTargetPolicy = outboundTargetPolicy;
+        this.sshAccessPolicy = sshAccessPolicy;
     }
 
     public List<ConnectorProfile> listMasked() {
@@ -205,6 +209,7 @@ public class ConnectorService {
                 if (authMode == AuthMode.PRIVATE_KEY && !StringUtils.hasText(cfg.getPrivateKey())) {
                     throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.CONNECTOR_SSH_PRIVATE_KEY_REQUIRED);
                 }
+                sshAccessPolicy.validateConnectorConfig(cfg);
             }
         }
     }

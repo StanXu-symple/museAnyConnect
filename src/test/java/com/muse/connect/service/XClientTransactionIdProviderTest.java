@@ -319,7 +319,7 @@ class XClientTransactionIdProviderTest {
                 cfg.setCt0("mock-ct0");
                 profile.setConfig(cfg);
 
-                ConnectorService stubService = new ConnectorService(null, buffer, null, null, null, policy) {
+                ConnectorService stubService = new ConnectorService(null, buffer, null, null, null, policy, null) {
                     @Override
                     public ConnectorProfile getEnabledProfile(String id, ConnectorType expectedType) {
                         return profile;

@@ -43,7 +43,12 @@ public class ConnectorConfig {
     private String privateKey;
     private String passphrase;
     private Boolean strictHostKeyChecking;
+    /** SSH 允许执行的命令前缀白名单（必填，逗号分隔；默认拒绝任意未授权命令） */
     private String allowedCommandPrefixes;
+    /** SFTP 允许访问的远程绝对目录白名单（可选，逗号分隔；留空默认禁止全部 SFTP 读写） */
+    private String allowedSftpRoots;
+    /** 是否允许通过 SFTP 写入远程文件（默认关闭，且需同时配置 allowedSftpRoots） */
+    private Boolean allowSftpWrite;
 
     public ConnectorConfig maskedCopy() {
         ConnectorConfig copy = new ConnectorConfig();
@@ -74,6 +79,8 @@ public class ConnectorConfig {
         copy.passphrase = maskIfPresent(this.passphrase);
         copy.strictHostKeyChecking = this.strictHostKeyChecking;
         copy.allowedCommandPrefixes = this.allowedCommandPrefixes;
+        copy.allowedSftpRoots = this.allowedSftpRoots;
+        copy.allowSftpWrite = this.allowSftpWrite;
         return copy;
     }
 
@@ -321,6 +328,22 @@ public class ConnectorConfig {
 
     public void setAllowedCommandPrefixes(String allowedCommandPrefixes) {
         this.allowedCommandPrefixes = trimToNull(allowedCommandPrefixes);
+    }
+
+    public String getAllowedSftpRoots() {
+        return allowedSftpRoots;
+    }
+
+    public void setAllowedSftpRoots(String allowedSftpRoots) {
+        this.allowedSftpRoots = trimToNull(allowedSftpRoots);
+    }
+
+    public Boolean getAllowSftpWrite() {
+        return allowSftpWrite;
+    }
+
+    public void setAllowSftpWrite(Boolean allowSftpWrite) {
+        this.allowSftpWrite = allowSftpWrite;
     }
 
     private static String trimToNull(String value) {

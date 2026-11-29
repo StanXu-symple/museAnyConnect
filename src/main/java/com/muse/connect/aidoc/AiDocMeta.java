@@ -159,24 +159,24 @@ public enum AiDocMeta {
             110
     ),
 
-    /** SSH 远程执行 Shell 命令接口：返回 stdout、stderr、exitCode，受命令前缀白名单约束 */
+    /** SSH 远程执行 Shell 命令接口：返回 stdout、stderr、exitCode，默认拒绝，严格受命令前缀白名单约束 */
     EP_SSH_EXEC(
             "Execute a shell command on a remote SSH host",
-            "Returns stdout, stderr, and exitCode inside data. Blocked if command violates allowedCommandPrefixes.",
+            "Returns stdout, stderr, and exitCode inside data. Default-deny: requires allowedCommandPrefixes and blocks shell metacharacters.",
             10
     ),
 
-    /** SSH SFTP 读取远程 UTF-8 文本文件接口 */
+    /** SSH SFTP 读取远程 UTF-8 文本文件接口（需配置 allowedSftpRoots 目录白名单） */
     EP_SSH_SFTP_READ(
             "Read a UTF-8 text file via SFTP",
-            "",
+            "Default-deny unless allowedSftpRoots is configured on the SSH profile.",
             20
     ),
 
-    /** SSH SFTP 写入或追加远程 UTF-8 文本文件接口 */
+    /** SSH SFTP 写入或追加远程 UTF-8 文本文件接口（默认关闭，需同时配置 allowedSftpRoots 且显式开启 allowSftpWrite） */
     EP_SSH_SFTP_WRITE(
             "Write or append a UTF-8 text file via SFTP",
-            "",
+            "Disabled by default; requires both allowedSftpRoots and allowSftpWrite=true.",
             30
     ),
 

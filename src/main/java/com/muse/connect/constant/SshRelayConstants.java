@@ -1,6 +1,7 @@
 package com.muse.connect.constant;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * SSH / SFTP 中转通道、安全策略、活动记录与响应字段常量类。
@@ -26,11 +27,36 @@ public final class SshRelayConstants {
 
     /** SSH 连通性测试命令 */
     public static final String TEST_COMMAND = "echo muse-ssh-ok";
-    /** 命令白名单分隔符 */
+    /** 命令与目录白名单分隔符 */
     public static final String ALLOWLIST_DELIMITER = ",";
-    /** 启用命令白名单时禁止出现的 Shell 链式与子命令操作符 */
+    /** 命令前缀安全字符校验正则（仅允许字母、数字及常见路径/参数符号，禁止通配符与 Shell 元字符） */
+    public static final String SAFE_PREFIX_TOKEN_REGEX = "^[a-zA-Z0-9._/@:+-]+$";
+    /** 禁止在 SSH 命令中出现的全部 Shell 链式、后台、重定向、变量展开与转义操作符 */
     public static final List<String> BLOCKED_CHAINING_TOKENS = List.of(
-            ";", "&&", "||", "|", "`", "$(", "\n", "\r"
+            ";", "&&", "||", "|", "&", "`", "$", ">", "<", "\\", "\n", "\r", "\t", "\0"
+    );
+    /**
+     * 禁止写入 allowedCommandPrefixes 首词的高危 Shell、提权、脚本解释器与可任意执行子命令的二进制名
+     * （按小写基名匹配，防止 /bin/bash、/usr/bin/python3 等通过绝对路径绕过）。
+     */
+    public static final Set<String> FORBIDDEN_COMMAND_EXECUTABLES = Set.of(
+            "sh", "bash", "zsh", "dash", "csh", "tcsh", "ksh", "fish", "ash", "busybox",
+            "sudo", "su", "doas", "pkexec", "chroot", "nsenter",
+            "eval", "exec", "env", "xargs", "nohup", "setsid", "timeout", "nice",
+            "python", "python2", "python3", "perl", "ruby", "php", "node", "deno", "lua",
+            "awk", "gawk", "mawk", "nawk", "sed", "find", "tar",
+            "nc", "ncat", "netcat", "socat", "ssh", "scp", "sftp",
+            "dd", "vi", "vim", "ed", "crontab", "at"
+    );
+    /** 禁止作为 SFTP 白名单根目录或 SFTP 写入目标的系统关键目录前缀 */
+    public static final List<String> FORBIDDEN_SFTP_SYSTEM_PREFIXES = List.of(
+            "/etc", "/root", "/proc", "/sys", "/dev", "/boot",
+            "/bin", "/sbin", "/usr", "/lib", "/lib64", "/var/spool/cron"
+    );
+    /** 禁止 SFTP 写入（及防止凭据/启动脚本被篡改）的敏感路径段名称（小写匹配） */
+    public static final Set<String> SENSITIVE_SFTP_PATH_SEGMENTS = Set.of(
+            ".ssh", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout",
+            ".profile", ".zshrc", ".zprofile", ".zshenv", ".gnupg", ".aws", ".kube", ".git"
     );
 
     /** 响应字段：远程文件路径 */

@@ -90,6 +90,7 @@ class ConnectorServiceAndSqliteTest {
         cfg.setPort(2222);
         cfg.setUsername("muse");
         cfg.setPassword("super-secret-pass");
+        cfg.setAllowedCommandPrefixes("ls,uname,uptime");
         ssh.setConfig(cfg);
 
         ConnectorProfile saved = connectorService.upsert(ssh);

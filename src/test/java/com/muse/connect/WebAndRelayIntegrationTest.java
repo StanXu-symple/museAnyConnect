@@ -290,7 +290,8 @@ class WebAndRelayIntegrationTest {
                             .param("config.host", "10.0.0.5")
                             .param("config.port", "22")
                             .param("config.username", "ops")
-                            .param("config.password", "pw123"))
+                            .param("config.password", "pw123")
+                            .param("config.allowedCommandPrefixes", "ls,uname,uptime"))
                     .andExpect(status().is3xxRedirection())
                     .andExpect(redirectedUrl("/"));
 

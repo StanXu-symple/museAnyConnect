@@ -4,6 +4,7 @@ import com.jcraft.jsch.ChannelExec;
 import com.jcraft.jsch.ChannelSftp;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.Session;
+import com.jcraft.jsch.SftpException;
 import com.muse.connect.config.AppProperties;
 import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.HttpConstants;
@@ -15,6 +16,7 @@ import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
 import com.muse.connect.model.RelayResponse;
 import com.muse.connect.repository.RelayActivityBuffer;
+import com.muse.connect.security.SshAccessPolicy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -23,9 +25,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
@@ -38,15 +38,18 @@ public class SshRelayService {
     private final ConnectorService connectorService;
     private final AppProperties properties;
     private final RelayActivityBuffer activityBuffer;
+    private final SshAccessPolicy sshAccessPolicy;
 
     public SshRelayService(
             ConnectorService connectorService,
             AppProperties properties,
-            RelayActivityBuffer activityBuffer
+            RelayActivityBuffer activityBuffer,
+            SshAccessPolicy sshAccessPolicy
     ) {
         this.connectorService = connectorService;
         this.properties = properties;
         this.activityBuffer = activityBuffer;
+        this.sshAccessPolicy = sshAccessPolicy;
     }
 
     public RelayResponse exec(String profileId, String command, Integer timeoutMsOverride) {
@@ -66,6 +69,8 @@ public class SshRelayService {
             throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.SSH_REMOTE_PATH_REQUIRED);
         }
         ConnectorProfile profile = connectorService.getEnabledProfile(profileId, ConnectorType.SSH);
+        // 建连前先做静态路径与 SFTP 目录白名单校验（默认拒绝）
+        String normalizedPath = sshAccessPolicy.validateSftpRequestPath(profile.getConfig(), remotePath, false);
         long start = System.currentTimeMillis();
         int limit = (maxBytes != null && maxBytes > 0) ? Math.min(maxBytes, MAX_OUTPUT_BYTES) : 65536;
 
@@ -77,8 +82,12 @@ public class SshRelayService {
             sftp = (ChannelSftp) session.openChannel(SshRelayConstants.CHANNEL_SFTP);
             sftp.connect(timeoutMs);
 
+            // 解析远端真实路径并再次校验，防止目录内符号链接逃逸到白名单外
+            String canonicalPath = sftp.realpath(normalizedPath);
+            sshAccessPolicy.assertCanonicalSftpPathAllowed(profile.getConfig(), canonicalPath, false);
+
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            try (InputStream in = sftp.get(remotePath.trim())) {
+            try (InputStream in = sftp.get(canonicalPath)) {
                 byte[] buf = new byte[4096];
                 int total = 0;
                 int read;
@@ -89,21 +98,23 @@ public class SshRelayService {
             }
             long durationMs = System.currentTimeMillis() - start;
             Map<String, Object> data = new LinkedHashMap<>();
-            data.put(SshRelayConstants.FIELD_REMOTE_PATH, remotePath.trim());
+            data.put(SshRelayConstants.FIELD_REMOTE_PATH, canonicalPath);
             data.put(SshRelayConstants.FIELD_BYTES_READ, out.size());
             data.put(SshRelayConstants.FIELD_CONTENT, out.toString(StandardCharsets.UTF_8));
             activityBuffer.record(
                     profileId, ConnectorType.SSH,
-                    SshRelayConstants.ACTION_SFTP_READ_PREFIX + remotePath.trim(),
+                    SshRelayConstants.ACTION_SFTP_READ_PREFIX + canonicalPath,
                     true, 200, durationMs,
                     SshRelayConstants.SUMMARY_BYTES_PREFIX + out.size()
             );
             return RelayResponse.ok(profileId, ConnectorType.SSH, 200, durationMs, data);
+        } catch (ConnectorException ex) {
+            throw ex;
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - start;
             activityBuffer.record(
                     profileId, ConnectorType.SSH,
-                    SshRelayConstants.ACTION_SFTP_READ_PREFIX + remotePath.trim(),
+                    SshRelayConstants.ACTION_SFTP_READ_PREFIX + normalizedPath,
                     false, 502, durationMs, ex.getMessage()
             );
             return RelayResponse.fail(profileId, ConnectorType.SSH, 502, durationMs,
@@ -123,6 +134,8 @@ public class SshRelayService {
             throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.SSH_REMOTE_PATH_REQUIRED);
         }
         ConnectorProfile profile = connectorService.getEnabledProfile(profileId, ConnectorType.SSH);
+        // 建连前先校验 SFTP 写入开关（默认关闭）与绝对目录白名单
+        String normalizedPath = sshAccessPolicy.validateSftpRequestPath(profile.getConfig(), remotePath, true);
         long start = System.currentTimeMillis();
         byte[] bytes = (content != null ? content : RouteConstants.EMPTY).getBytes(StandardCharsets.UTF_8);
 
@@ -133,24 +146,41 @@ public class SshRelayService {
             session = openSession(profile, timeoutMs);
             sftp = (ChannelSftp) session.openChannel(SshRelayConstants.CHANNEL_SFTP);
             sftp.connect(timeoutMs);
-            sftp.put(new ByteArrayInputStream(bytes), remotePath.trim(), append ? ChannelSftp.APPEND : ChannelSftp.OVERWRITE);
+
+            // 校验父目录（及已存在目标文件）的远端真实路径，阻断符号链接覆写白名单外或敏感文件
+            String parentDir = sshAccessPolicy.parentDirectoryOf(normalizedPath);
+            String canonicalParent = sftp.realpath(parentDir);
+            String canonicalTarget = (HttpConstants.SLASH.equals(canonicalParent) ? RouteConstants.EMPTY : canonicalParent)
+                    + HttpConstants.SLASH + sshAccessPolicy.fileNameOf(normalizedPath);
+            sshAccessPolicy.assertCanonicalSftpPathAllowed(profile.getConfig(), canonicalTarget, true);
+            try {
+                String existingReal = sftp.realpath(canonicalTarget);
+                sshAccessPolicy.assertCanonicalSftpPathAllowed(profile.getConfig(), existingReal, true);
+                canonicalTarget = existingReal;
+            } catch (SftpException ignored) {
+                // 目标文件尚不存在，将在已通过校验的 canonicalParent 下新建
+            }
+
+            sftp.put(new ByteArrayInputStream(bytes), canonicalTarget, append ? ChannelSftp.APPEND : ChannelSftp.OVERWRITE);
             long durationMs = System.currentTimeMillis() - start;
             Map<String, Object> data = new LinkedHashMap<>();
-            data.put(SshRelayConstants.FIELD_REMOTE_PATH, remotePath.trim());
+            data.put(SshRelayConstants.FIELD_REMOTE_PATH, canonicalTarget);
             data.put(SshRelayConstants.FIELD_BYTES_WRITTEN, bytes.length);
             data.put(SshRelayConstants.FIELD_APPEND, append);
             activityBuffer.record(
                     profileId, ConnectorType.SSH,
-                    SshRelayConstants.ACTION_SFTP_WRITE_PREFIX + remotePath.trim(),
+                    SshRelayConstants.ACTION_SFTP_WRITE_PREFIX + canonicalTarget,
                     true, 200, durationMs,
                     SshRelayConstants.SUMMARY_BYTES_PREFIX + bytes.length
             );
             return RelayResponse.ok(profileId, ConnectorType.SSH, 200, durationMs, data);
+        } catch (ConnectorException ex) {
+            throw ex;
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - start;
             activityBuffer.record(
                     profileId, ConnectorType.SSH,
-                    SshRelayConstants.ACTION_SFTP_WRITE_PREFIX + remotePath.trim(),
+                    SshRelayConstants.ACTION_SFTP_WRITE_PREFIX + normalizedPath,
                     false, 502, durationMs, ex.getMessage()
             );
             return RelayResponse.fail(profileId, ConnectorType.SSH, 502, durationMs,
@@ -282,24 +312,7 @@ public class SshRelayService {
     }
 
     void enforceCommandPolicy(ConnectorConfig cfg, String command) {
-        if (!StringUtils.hasText(cfg.getAllowedCommandPrefixes())) {
-            return;
-        }
-        for (String blocked : SshRelayConstants.BLOCKED_CHAINING_TOKENS) {
-            if (command.contains(blocked)) {
-                throw new ConnectorException(HttpStatus.FORBIDDEN, ExceptionMessageConstants.SSH_CHAINING_BLOCKED);
-            }
-        }
-        List<String> prefixes = Arrays.stream(cfg.getAllowedCommandPrefixes().split(SshRelayConstants.ALLOWLIST_DELIMITER))
-                .map(String::trim)
-                .filter(StringUtils::hasText)
-                .toList();
-        boolean matched = prefixes.stream().anyMatch(prefix ->
-                command.equals(prefix) || command.startsWith(prefix + HttpConstants.SPACE)
-        );
-        if (!matched) {
-            throw new ConnectorException(HttpStatus.FORBIDDEN, ExceptionMessageConstants.SSH_COMMAND_NOT_ALLOWED);
-        }
+        sshAccessPolicy.enforceCommandPolicy(cfg, command);
     }
 
     private int resolveTimeout(ConnectorConfig cfg, Integer override) {

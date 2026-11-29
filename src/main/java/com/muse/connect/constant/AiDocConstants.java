@@ -105,7 +105,11 @@ public final class AiDocConstants {
 
     public static final String CONSTRAINT_NONE = "-";
     public static final String CONSTRAINT_SSH_PREFIXES = "allowedCommandPrefixes=";
-    public static final String CONSTRAINT_SSH_ALL_ALLOWED = "all commands allowed";
+    public static final String CONSTRAINT_SSH_NONE_ALLOWED = "exec disabled (allowedCommandPrefixes required)";
+    public static final String CONSTRAINT_SSH_SFTP_DISABLED = "sftp=disabled";
+    public static final String CONSTRAINT_SSH_SFTP_ROOTS_PREFIX = "sftpRoots=";
+    public static final String CONSTRAINT_SSH_SFTP_READ_ONLY = " (read-only)";
+    public static final String CONSTRAINT_SSH_SFTP_READ_WRITE = " (read-write)";
     public static final String CONSTRAINT_SSH_PORT_PREFIX = "port=";
     public static final String CONSTRAINT_SEMICOLON_SPACE = "; ";
     public static final String CONSTRAINT_TG_DEFAULT_CHAT = "defaultChatId=";
