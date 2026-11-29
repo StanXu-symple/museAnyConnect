@@ -108,6 +108,12 @@ public final class ExceptionMessageConstants {
     public static final String OUTBOUND_BRIDGE_DNS_BLOCKED_PREFIX = "Bridge channel only permits literal 127.0.0.1, rejected host: ";
     /** 代理主机命中禁止地址提示前缀 */
     public static final String OUTBOUND_PROXY_HOST_BLOCKED_PREFIX = "代理主机地址不允许指向云元数据或非法主机: ";
+    /** 禁止在连接器表单或请求体中自定义出站代理提示 */
+    public static final String OUTBOUND_CONNECTOR_PROXY_FORBIDDEN =
+            "出于防 SSRF 保护，禁止在连接器配置或接口请求中自定义 proxyHost / proxyPort；如需代理请由运维在服务端配置 MUSE_OUTBOUND_PROXY_URL";
+    /** 服务端静态出站代理配置格式非法提示模板 */
+    public static final String OUTBOUND_SERVER_PROXY_INVALID_FMT =
+            "服务端静态代理 MUSE_OUTBOUND_PROXY_URL 配置非法（%s）：仅允许 http://<主机>:<端口>（不带路径/查询参数，且禁止指向云元数据地址）";
     /** 上游响应体超过最大允许字节数提示模板 */
     public static final String OUTBOUND_RESPONSE_TOO_LARGE_FMT = "Upstream response body exceeded limit of %d bytes";
     /** 密码为空异常 */

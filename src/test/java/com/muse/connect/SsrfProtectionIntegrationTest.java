@@ -111,16 +111,28 @@ class SsrfProtectionIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error", containsString("https://api.telegram.org")));
 
+        // 2b. 连接器配置禁止填写任意 proxyHost / proxyPort（含 10.x / 192.168.x / 127.0.0.1 / user@169.254.169.254:80）
         tgBadCfg.setApiBaseUrl(null);
-        tgBadCfg.setProxyHost("169.254.169.254");
-        tgBadCfg.setProxyPort(80);
-        mockMvc.perform(post("/api/connectors")
+        for (String blockedProxy : new String[]{"169.254.169.254", "10.0.0.5", "192.168.1.10", "127.0.0.1", "http://user@169.254.169.254:80"}) {
+            tgBadCfg.setProxyHost(blockedProxy);
+            tgBadCfg.setProxyPort(7890);
+            mockMvc.perform(post("/api/connectors")
+                            .cookie(admin.cookie())
+                            .header(RelayAuthFilter.CSRF_HEADER_NAME, admin.csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(tgBad)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error", containsString("MUSE_OUTBOUND_PROXY_URL")));
+        }
+
+        // 4b. Telegram 交互式登录接口同样禁止逐请求传入 proxyHost / proxyPort
+        mockMvc.perform(post("/api/connectors/telegram/auth/start")
                         .cookie(admin.cookie())
                         .header(RelayAuthFilter.CSRF_HEADER_NAME, admin.csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(tgBad)))
+                        .content("{\"apiId\":12345,\"apiHash\":\"hash\",\"phone\":\"+8613800138000\",\"proxyHost\":\"10.0.0.1\",\"proxyPort\":7890}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error", containsString("169.254.169.254")));
+                .andExpect(jsonPath("$.error", containsString("MUSE_OUTBOUND_PROXY_URL")));
 
         // 3. Telegram 个人号连接器拒绝在 apiBaseUrl 中填写任何自定义侧车地址
         ConnectorProfile tgUserBad = new ConnectorProfile();

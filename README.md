@@ -134,6 +134,7 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
 | `muse.security.rotation-grace-hours` | `MUSE_API_ROTATION_GRACE_HOURS` | `24` | 平滑轮换 API Key 时旧密钥自动保留的宽限小时数（`0` 表示立即吊销旧密钥） |
 | `muse.relay.telegram-bridge-url` | `MUSE_TELEGRAM_BRIDGE_URL` | `http://127.0.0.1:8081` | Telegram 个人账号 `gotd/td` 侧车服务固定地址；出于防 SSRF 强制钉死为本机 `http://127.0.0.1:8081`（不允许修改主机、端口或表单/逐请求覆盖） |
 | `muse.relay.telegram-bridge-token` | `MUSE_TELEGRAM_BRIDGE_TOKEN` | `""` | 可选：调用侧车时附带的 `X-Bridge-Token` 共享鉴权密钥（容器内置侧车会自动同步该值） |
+| `muse.relay.outbound-proxy-url` | `MUSE_OUTBOUND_PROXY_URL` | `""` | 可选：运维级静态出站代理地址（如 `http://<代理主机>:<端口>`；留空严格直连并走 `SafeDnsResolver`；禁止通过连接器表单或 API 传入自定义代理） |
 | — | `MUSE_EMBEDDED_TG_BRIDGE` | `true`（仅 Docker 镜像） | 是否在容器启动时自动拉起内置 `tg-user-bridge` 侧车（仅监听 `127.0.0.1`） |
 | `muse.relay.default-timeout-ms` | `MUSE_DEFAULT_TIMEOUT_MS` | `15000` | 外部请求默认超时（毫秒） |
 | `muse.relay.activity-buffer-size` | `MUSE_ACTIVITY_BUFFER_SIZE` | `100` | JVM 环形日志最大条数 |
@@ -154,7 +155,7 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
 - **纵深防 SSRF 与出站安全锁定（Apache HttpClient 5）**：
   - **官方 HTTPS 强约束**：X 连接器仅允许直连官方 `https://api.x.com`（`BEARER_TOKEN` / `OAUTH1A`）或 `https://x.com` + `https://abs.twimg.com`（`COOKIE_AUTH`）；Telegram Bot 连接器仅允许直连官方 `https://api.telegram.org`；彻底禁止自定义第三方 `apiBaseUrl`，从根源杜绝把 Bearer / OAuth1 / Cookie / Bot Token 转发到任意目标；
   - **本机侧车严格钉死**：Telegram 个人号 `tg-user-bridge` 侧车通道在策略层与传输层双重钉死本机精确端点 `http://127.0.0.1:8081`（不允许 `localhost`、远程主机、任意本机其他端口或任意 `bridgeUrl` 表单/逐请求覆盖），仅允许请求 14 条固定 `/bridge/*` 路径白名单；
-  - **传输层防重定向与防 DNS Rebinding**：基于 Apache HttpClient 5 显式 `disableRedirectHandling()` / `disableCookieManagement()` / `disableAuthCaching()`，公网与侧车双连接池严格隔离；公网通道通过自定义 `SafeDnsResolver` 在 TCP 建连瞬间校验所有解析 IP 均为公网可路由地址（拒绝私网、回环、链路本地 `169.254.0.0/16` 与云元数据地址），代理主机同样拦截云元数据地址，且上游响应体限制最大 8MB。
+  - **传输层防重定向与防 DNS Rebinding**：基于 Apache HttpClient 5 显式 `disableRedirectHandling()` / `disableCookieManagement()` / `disableAuthCaching()`，公网与侧车双连接池严格隔离；公网通道默认强制直连并通过自定义 `SafeDnsResolver` 在 TCP 建连瞬间校验所有解析 IP 均为公网可路由地址（拒绝私网、回环、链路本地 `169.254.0.0/16` 与云元数据地址）；彻底禁止通过连接器表单或请求体传入自定义 `proxyHost`/`proxyPort`（防止借代理探测内网或绕过 `SafeDnsResolver`），如需代理仅支持由运维在服务端静态配置 `MUSE_OUTBOUND_PROXY_URL` / `TG_BRIDGE_PROXY_URL`（同样拦截云元数据地址），且上游响应体限制最大 8MB。
 
 ### Docker 与 GitHub Actions (GHCR) 自动构建部署（单镜像开箱即用）
 
@@ -248,9 +249,10 @@ docker run -d --name muse-any-connect -p 8080:8080 -v ./data:/data muse-any-conn
 | `TG_BRIDGE_HOST` | `127.0.0.1` | 侧车监听地址；仅允许本机回环 `127.0.0.1`，禁止绑定 `0.0.0.0` 或局域网地址 |
 | `TG_BRIDGE_PORT` | `8081` | 侧车 HTTP 监听端口（与主服务钉死端口 `8081` 一致） |
 | `TG_BRIDGE_TOKEN` | **必填（≥16 位）** | 强制共享鉴权密钥（空值或少于 16 位直接拒绝启动）；Docker 内置模式未配置时由入口脚本自动生成 256-bit 随机临时密钥并同步给主服务 |
+| `TG_BRIDGE_PROXY_URL` | `""`（空表示直连） | 可选：运维级静态出站代理地址（支持 `http://`、`https://`、`socks5://`、`socks5h://`，自动同步 `MUSE_OUTBOUND_PROXY_URL`）；禁止通过请求体传入自定义代理 |
 
-- **无需填写 Telegram 官方 DC IP 与 RSA 公钥**：`https://my.telegram.org/apps` 页面展示的 `Production configuration`（如 `149.154.167.50:443`）与 `-----BEGIN RSA PUBLIC KEY-----` 均已内置在 `gotd/td` 官方协议栈中，连接器表单仅需填写 `App api_id` 与 `App api_hash`，**切勿将 `149.154.167.50:443` 填入表单的侧车 HTTP 地址栏**。
-- **网络代理配置**：如果容器/主机无法直连 Telegram MTProto 服务器，请在连接器表单的“代理主机 / 代理端口”中填写 HTTP CONNECT 代理（如 `127.0.0.1` + `7890`）或 SOCKS5 代理（如 `socks5://127.0.0.1` + `1080`）；在 Docker 内访问宿主机代理时，可将代理主机填为 `host.docker.internal`（Linux 需在容器参数中增加 `--add-host=host.docker.internal:host-gateway`）。
+- **无需填写 Telegram 官方 DC IP 与 RSA 公钥**：`https://my.telegram.org/apps` 页面展示的 `Production configuration`（如 `149.154.167.50:443`）与 `-----BEGIN RSA PUBLIC KEY-----` 均已内置在 `gotd/td` 官方协议栈中，连接器表单仅需填写 `App api_id` 与 `App api_hash`，**切勿将 `149.154.167.50:443` 填入表单或接口参数**。
+- **网络代理配置（仅限服务端静态环境变量）**：出于防 SSRF 保护，连接器表单与 API **禁止自定义 `proxyHost` / `proxyPort`**；如果部署环境无法直连 X 或 Telegram，请由运维在服务端启动参数或 `.env` 中统一配置 `MUSE_OUTBOUND_PROXY_URL`（或侧车专属 `TG_BRIDGE_PROXY_URL`，默认留空直连）。
 - **无状态极简设计**：侧车本身不落地数据库或文件，仅将活跃 MTProto 长连接缓存在内存中；登录生成的 `tg_sess_v1:...` 会话字符串统一保存在主服务的 SQLite 中，重启容器不会丢失登录态。
 
 ---
@@ -269,7 +271,7 @@ docker run -d --name muse-any-connect -p 8080:8080 -v ./data:/data muse-any-conn
   - **OAuth 2.0 User Access Token (PKCE)**：在 **Settings → User authentication settings** 开启 `Read and write` 与 Callback URI → 记录 `Client ID` → 通过 `https://x.com/i/oauth2/authorize` 授权拿 `code` → 调 `POST https://api.x.com/2/oauth2/token` 换取 `access_token`。
   - **OAuth 1.0a 四元组**：先在 **User authentication settings** 将 **App permissions** 设为 `Read and write` 并保存 → 到 **Keys and tokens** 生成/复制 **Consumer Keys**（API Key & Secret）与 **Access Token and Secret**（确认标注 `Created with Read and Write permissions`，若此前已生成过须点击 **Regenerate**）。
   - **Web Cookie (`auth_token` + `ct0`)**：浏览器登录 `https://x.com` → 按 `F12` 打开开发者工具 → **Application → Storage → Cookies → https://x.com** → 分别复制 `auth_token` 与 `ct0` 的 Value 填入即可。
-- **支持字段**：`bearerToken`、`apiKey`、`apiSecret`、`accessToken`、`accessTokenSecret`、`authToken`、`ct0`、`graphqlQueryIds`、`proxyHost`、`proxyPort`、`timeoutMs`（上游端点固定为官方 `https://api.x.com` / `https://x.com`，禁止自定义第三方 `apiBaseUrl`）。
+- **支持字段**：`bearerToken`、`apiKey`、`apiSecret`、`accessToken`、`accessTokenSecret`、`authToken`、`ct0`、`graphqlQueryIds`、`timeoutMs`（上游端点固定为官方 `https://api.x.com` / `https://x.com`，禁止自定义第三方 `apiBaseUrl` 与连接器级代理）。
 
 ### 4.2 Telegram
 - **认证方式 (`authMode`)**：
@@ -282,8 +284,8 @@ docker run -d --name muse-any-connect -p 8080:8080 -v ./data:/data muse-any-conn
     2. **手机号验证码登录**：输入带 `+` 国际区号的手机号接收验证码（含可选 2FA）并自动回填；
     3. **导入 Telethon `StringSession`**：支持直接粘贴通过 Python `Telethon` 导出的 `StringSession` 字符串，侧车自动转换识别。
 - **支持字段**：
-  - Bot 模式：`botToken`、`allowedBotMethods`（可选，逗号分隔方法子集白名单，留空沿用内置安全业务方法白名单，自动拦截 `setWebhook`/`deleteWebhook`/`logOut`/`close`/`setMyCommands` 等管理与生命周期方法）、`defaultChatId`、`parseMode`（`MarkdownV2` / `HTML` / 空）、`proxyHost`、`proxyPort`、`timeoutMs`（上游端点固定为官方 `https://api.telegram.org`，禁止自定义 `apiBaseUrl`）。
-  - 个人账号模式：`telegramApiId`、`telegramApiHash`、`telegramSession`、`telegramBridgeToken`、`defaultChatId`、`parseMode`（`HTML` / 空）、`proxyHost`（默认 HTTP CONNECT，填 `socks5://host` 支持 SOCKS5）、`proxyPort`、`timeoutMs`（严格直连本机固定端点 `http://127.0.0.1:8081/bridge/*`，禁止自定义 `apiBaseUrl` / `bridgeUrl` 或修改端口）。
+  - Bot 模式：`botToken`、`allowedBotMethods`（可选，逗号分隔方法子集白名单，留空沿用内置安全业务方法白名单，自动拦截 `setWebhook`/`deleteWebhook`/`logOut`/`close`/`setMyCommands` 等管理与生命周期方法）、`defaultChatId`、`parseMode`（`MarkdownV2` / `HTML` / 空）、`timeoutMs`（上游端点固定为官方 `https://api.telegram.org`，禁止自定义 `apiBaseUrl` 与连接器级代理）。
+  - 个人账号模式：`telegramApiId`、`telegramApiHash`、`telegramSession`、`telegramBridgeToken`、`defaultChatId`、`parseMode`（`HTML` / 空）、`timeoutMs`（严格直连本机固定端点 `http://127.0.0.1:8081/bridge/*`，禁止自定义 `apiBaseUrl` / `bridgeUrl` 与连接器级代理）。
 
 ### 4.3 SSH 远程服务器
 - **认证方式 (`authMode`)**：

@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -16,33 +18,70 @@ import (
 	"golang.org/x/net/proxy"
 )
 
-// buildResolver 根据可选代理参数构造 gotd/td 使用的 MTProto 网络解析器。
-// 支持直连、HTTP CONNECT 代理（默认）及 SOCKS5 代理（在 proxyHost 中填写 socks5://host）。
-func buildResolver(proxyHost string, proxyPort int) (dcs.Resolver, error) {
-	host := strings.TrimSpace(proxyHost)
-	if host == "" {
+// validateServerProxyURL 校验运维通过环境变量 TG_BRIDGE_PROXY_URL 配置的静态出站代理地址：
+// 1) 留空返回 nil 表示直连；
+// 2) 非空时仅允许 http/https/socks5/socks5h，必须显式包含合法端口且不含路径/查询参数；
+// 3) 禁止指向云元数据域名或链路本地段（169.254.0.0/16、fe80::/10）。
+func validateServerProxyURL(raw string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
 		return nil, nil
 	}
-
-	// 支持用户在 proxyHost 中填写 socks5://host 或 http://host 完整代理 URL
-	if strings.Contains(host, "://") {
-		u, err := url.Parse(host)
-		if err != nil {
-			return nil, fmt.Errorf("代理地址解析失败: %w", err)
-		}
-		if u.Port() == "" && proxyPort > 0 {
-			u.Host = net.JoinHostPort(u.Hostname(), strconv.Itoa(proxyPort))
-		}
-		return buildResolverFromURL(u)
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("TG_BRIDGE_PROXY_URL 解析失败: %w", err)
 	}
-
-	if proxyPort <= 0 || proxyPort > 65535 {
-		return nil, fmt.Errorf("代理端口非法: %d", proxyPort)
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	switch scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return nil, fmt.Errorf("TG_BRIDGE_PROXY_URL 协议不支持: %q（仅支持 http/https/socks5/socks5h）", scheme)
 	}
+	host := strings.TrimSpace(u.Hostname())
+	portStr := strings.TrimSpace(u.Port())
+	if host == "" || portStr == "" {
+		return nil, fmt.Errorf("TG_BRIDGE_PROXY_URL 必须包含合法主机与端口: %q", trimmed)
+	}
+	portNum, err := strconv.Atoi(portStr)
+	if err != nil || portNum < 1 || portNum > 65535 {
+		return nil, fmt.Errorf("TG_BRIDGE_PROXY_URL 端口非法: %q", portStr)
+	}
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("TG_BRIDGE_PROXY_URL 不允许携带路径、查询参数或片段: %q", trimmed)
+	}
+	if isCloudMetadataOrLinkLocalHost(host) {
+		return nil, fmt.Errorf("TG_BRIDGE_PROXY_URL 禁止指向云元数据或链路本地地址: %q", host)
+	}
+	return u, nil
+}
 
-	u := &url.URL{
-		Scheme: "http",
-		Host:   net.JoinHostPort(host, strconv.Itoa(proxyPort)),
+func isCloudMetadataOrLinkLocalHost(host string) bool {
+	lower := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if lower == "metadata.google.internal" || lower == "metadata.goog" {
+		return true
+	}
+	ip := net.ParseIP(lower)
+	if ip == nil {
+		return false
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		return ip4[0] == 169 && ip4[1] == 254
+	}
+	return ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
+}
+
+// buildResolver 构造 gotd/td 使用的 MTProto 网络解析器：
+// 严格禁止请求体通过 proxyHost / proxyPort 指定任意代理，仅读取运维静态配置的环境变量 TG_BRIDGE_PROXY_URL。
+func buildResolver(requestProxyHost string, requestProxyPort int) (dcs.Resolver, error) {
+	if strings.TrimSpace(requestProxyHost) != "" || requestProxyPort > 0 {
+		return nil, errors.New("禁止通过请求体自定义代理地址（proxyHost/proxyPort），请由运维在服务端配置 TG_BRIDGE_PROXY_URL")
+	}
+	u, err := validateServerProxyURL(os.Getenv("TG_BRIDGE_PROXY_URL"))
+	if err != nil {
+		return nil, err
+	}
+	if u == nil {
+		return nil, nil
 	}
 	return buildResolverFromURL(u)
 }

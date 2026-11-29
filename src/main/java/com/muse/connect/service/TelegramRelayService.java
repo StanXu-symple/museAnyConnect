@@ -323,17 +323,11 @@ public class TelegramRelayService {
         if (apiId == null || apiId <= 0 || !StringUtils.hasText(apiHash) || !StringUtils.hasText(phone)) {
             throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.TELEGRAM_AUTH_START_REQUIRED);
         }
+        targetPolicy.rejectConnectorOrRequestProxy(proxyHost, proxyPort);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put(TelegramRelayConstants.BRIDGE_FIELD_API_ID, apiId);
         payload.put(TelegramRelayConstants.BRIDGE_FIELD_API_HASH, apiHash.trim());
         payload.put(TelegramRelayConstants.BRIDGE_FIELD_PHONE, phone.trim());
-        if (StringUtils.hasText(proxyHost)) {
-            targetPolicy.validateProxyHost(proxyHost);
-            payload.put(TelegramRelayConstants.BRIDGE_FIELD_PROXY_HOST, proxyHost.trim());
-        }
-        if (proxyPort != null && proxyPort > 0) {
-            payload.put(TelegramRelayConstants.BRIDGE_FIELD_PROXY_PORT, proxyPort);
-        }
         URI uri = targetPolicy.resolvePinnedBridgeUri(TelegramRelayConstants.BRIDGE_PATH_AUTH_START, bridgeUrl);
         return invokeRawBridge(uri, resolveBridgeToken(bridgeToken), payload);
     }
@@ -377,16 +371,10 @@ public class TelegramRelayService {
         if (apiId == null || apiId <= 0 || !StringUtils.hasText(apiHash)) {
             throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.TELEGRAM_QR_START_REQUIRED);
         }
+        targetPolicy.rejectConnectorOrRequestProxy(proxyHost, proxyPort);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put(TelegramRelayConstants.BRIDGE_FIELD_API_ID, apiId);
         payload.put(TelegramRelayConstants.BRIDGE_FIELD_API_HASH, apiHash.trim());
-        if (StringUtils.hasText(proxyHost)) {
-            targetPolicy.validateProxyHost(proxyHost);
-            payload.put(TelegramRelayConstants.BRIDGE_FIELD_PROXY_HOST, proxyHost.trim());
-        }
-        if (proxyPort != null && proxyPort > 0) {
-            payload.put(TelegramRelayConstants.BRIDGE_FIELD_PROXY_PORT, proxyPort);
-        }
         URI uri = targetPolicy.resolvePinnedBridgeUri(TelegramRelayConstants.BRIDGE_PATH_AUTH_QR_START, bridgeUrl);
         Object resp = invokeRawBridge(uri, resolveBridgeToken(bridgeToken), payload);
         return attachQrSvgIfPresent(resp);
@@ -478,12 +466,6 @@ public class TelegramRelayService {
         payload.put(TelegramRelayConstants.BRIDGE_FIELD_API_ID, cfg.getTelegramApiId());
         payload.put(TelegramRelayConstants.BRIDGE_FIELD_API_HASH, cfg.getTelegramApiHash());
         payload.put(TelegramRelayConstants.BRIDGE_FIELD_SESSION_STRING, cfg.getTelegramSession());
-        if (StringUtils.hasText(cfg.getProxyHost())) {
-            payload.put(TelegramRelayConstants.BRIDGE_FIELD_PROXY_HOST, cfg.getProxyHost());
-        }
-        if (cfg.getProxyPort() != null && cfg.getProxyPort() > 0) {
-            payload.put(TelegramRelayConstants.BRIDGE_FIELD_PROXY_PORT, cfg.getProxyPort());
-        }
         return payload;
     }
 

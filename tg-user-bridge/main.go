@@ -178,6 +178,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("侧车启动安全校验失败: %v", err)
 	}
+	if _, err := validateServerProxyURL(os.Getenv("TG_BRIDGE_PROXY_URL")); err != nil {
+		log.Fatalf("侧车代理环境变量校验失败: %v", err)
+	}
 
 	bridge := NewBridgeServer(token)
 	defer bridge.Close()

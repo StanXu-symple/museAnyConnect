@@ -23,11 +23,14 @@ mkdir -p "$INIT_DIR" "$SQLITE_DIR" "$LOG_DIR"
 chmod 700 "$INIT_DIR" "$SQLITE_DIR" "$LOG_DIR" 2>/dev/null || true
 find "$INIT_DIR" "$SQLITE_DIR" "$LOG_DIR" -maxdepth 1 -type f -exec chmod 600 {} + 2>/dev/null || true
 
-# 同步主服务与内置侧车的共享鉴权令牌，避免单边配置导致鉴权不一致
+# 同步主服务与内置侧车的共享鉴权令牌与服务端静态代理，避免单边配置不一致
 if [ -z "${TG_BRIDGE_TOKEN:-}" ] && [ -n "${MUSE_TELEGRAM_BRIDGE_TOKEN:-}" ]; then
     export TG_BRIDGE_TOKEN="$MUSE_TELEGRAM_BRIDGE_TOKEN"
 elif [ -z "${MUSE_TELEGRAM_BRIDGE_TOKEN:-}" ] && [ -n "${TG_BRIDGE_TOKEN:-}" ]; then
     export MUSE_TELEGRAM_BRIDGE_TOKEN="$TG_BRIDGE_TOKEN"
+fi
+if [ -z "${TG_BRIDGE_PROXY_URL:-}" ] && [ -n "${MUSE_OUTBOUND_PROXY_URL:-}" ]; then
+    export TG_BRIDGE_PROXY_URL="$MUSE_OUTBOUND_PROXY_URL"
 fi
 
 EMBEDDED_BRIDGE="${MUSE_EMBEDDED_TG_BRIDGE:-true}"

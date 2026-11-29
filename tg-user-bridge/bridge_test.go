@@ -190,3 +190,36 @@ func TestResolveServerConfigEnforcesLoopbackAndMandatoryToken(t *testing.T) {
 		t.Fatalf("非法端口号应当拒绝启动")
 	}
 }
+
+func TestProxyPolicyRejectsRequestOverrideAndMetadataUrls(t *testing.T) {
+	// 禁止请求体传入 proxyHost 或 proxyPort
+	if _, err := buildResolver("127.0.0.1", 7890); err == nil {
+		t.Fatalf("请求体指定 proxyHost 应当被拒绝")
+	}
+	if _, err := buildResolver("", 7890); err == nil {
+		t.Fatalf("请求体指定 proxyPort 应当被拒绝")
+	}
+
+	// 合法服务端静态代理放行
+	if u, err := validateServerProxyURL(""); err != nil || u != nil {
+		t.Fatalf("空静态代理应直连放行: u=%v err=%v", u, err)
+	}
+	if u, err := validateServerProxyURL("socks5://127.0.0.1:1080"); err != nil || u == nil {
+		t.Fatalf("合法 socks5 静态代理应放行: u=%v err=%v", u, err)
+	}
+
+	// 非法协议、缺端口、含路径或指向云元数据/链路本地地址必须拒绝
+	for _, bad := range []string{
+		"http://169.254.169.254:80",
+		"http://user@169.254.169.254:80",
+		"http://metadata.google.internal:80",
+		"http://[fe80::1]:8080",
+		"ftp://127.0.0.1:21",
+		"http://127.0.0.1",
+		"http://127.0.0.1:7890/extra",
+	} {
+		if _, err := validateServerProxyURL(bad); err == nil {
+			t.Fatalf("预期拒绝非法静态代理地址 %q", bad)
+		}
+	}
+}

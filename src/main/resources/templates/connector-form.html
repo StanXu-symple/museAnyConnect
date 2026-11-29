@@ -249,7 +249,7 @@
                     <div class="section-box" style="margin: 12px 0; background: #f8fafc;">
                         <h4 class="section-title" style="margin-bottom: 8px;">🔐 在线登录个人账号（自动生成 Session 字符串）</h4>
                         <p class="muted" style="margin-top: 0; margin-bottom: 10px;">
-                            先填写上方 <span class="mono">api_id</span> 与 <span class="mono">api_hash</span>（若需代理可先填下方代理主机/端口）。推荐直接使用<strong>二维码扫码登录</strong>（免收短信/验证码），登录成功后会自动回填到上方 Session 输入框。
+                            先填写上方 <span class="mono">api_id</span> 与 <span class="mono">api_hash</span>（如需代理请在服务端环境变量 <span class="mono">MUSE_OUTBOUND_PROXY_URL</span> 统一配置）。推荐直接使用<strong>二维码扫码登录</strong>（免收短信/验证码），登录成功后会自动回填到上方 Session 输入框。
                         </p>
 
                         <div class="auth-mode-tabs">
@@ -334,7 +334,7 @@
                             <li><strong>获取群组 / 频道 Chat ID</strong>：将机器人拉入群组或设为频道管理员，在群里发一条消息后同样调用 <span class="inline-code">GET /updates</span>，超级群组/频道的 Chat ID 通常以 <span class="inline-code">-100</span> 开头。</li>
                         </ol>
                         <div class="guide-tip">
-                            <strong>网络提示：</strong>出于防 SSRF 保护，Bot 模式仅支持直连官方 <span class="inline-code">https://api.telegram.org</span>；若部署服务器无法直连，可在下方“通用网络与超时参数”配置 HTTP 代理主机与端口。
+                            <strong>网络提示：</strong>出于防 SSRF 保护，Bot 模式仅支持直连官方 <span class="inline-code">https://api.telegram.org</span>；若部署服务器无法直连，请由运维在服务端通过环境变量 <span class="inline-code">MUSE_OUTBOUND_PROXY_URL</span> 统一配置静态出站代理。
                         </div>
                     </div>
                 </details>
@@ -350,7 +350,7 @@
                         </ol>
                         <div class="guide-note">
                             <strong>风控与代理提示：</strong>
-                            <br>• 个人账号支持在下方代理主机填写 <span class="inline-code">127.0.0.1</span>（默认 HTTP CONNECT 代理）或 <span class="inline-code">socks5://127.0.0.1</span>（SOCKS5 代理），由侧车服务直连该代理访问 Telegram MTProto 节点。
+                            <br>• 出于防 SSRF 保护，不支持在表单中自定义代理主机；如需代理访问 Telegram MTProto 节点，请由运维在服务端配置 <span class="inline-code">MUSE_OUTBOUND_PROXY_URL</span>（或侧车专属 <span class="inline-code">TG_BRIDGE_PROXY_URL</span>，支持 HTTP CONNECT / SOCKS5）。
                             <br>• 请妥善保存 Session 字符串避免频繁重新验证码登录，并控制群消息读取/发送频率，避免触发 Telegram 的 <span class="inline-code">FLOOD_WAIT</span> 限流。
                         </div>
                     </div>
@@ -440,15 +440,10 @@
                         <label for="timeoutMs">请求超时毫秒 (Timeout ms)</label>
                         <input id="timeoutMs" type="number" class="form-control mono" th:field="*{config.timeoutMs}" placeholder="15000">
                     </div>
-                    <div id="proxyHostWrap" class="form-group">
-                        <label for="proxyHost">HTTP 代理主机（仅 X / Telegram）</label>
-                        <input id="proxyHost" type="text" class="form-control mono" th:field="*{config.proxyHost}" placeholder="127.0.0.1">
-                    </div>
-                    <div id="proxyPortWrap" class="form-group">
-                        <label for="proxyPort">HTTP 代理端口</label>
-                        <input id="proxyPort" type="number" class="form-control mono" th:field="*{config.proxyPort}" placeholder="7890">
-                    </div>
                 </div>
+                <p id="serverProxyHint" class="muted" style="margin: 8px 0 0;">
+                    出站代理由服务端运维环境变量 <span class="mono">MUSE_OUTBOUND_PROXY_URL</span> 统一静态管控，表单不支持自定义代理地址。
+                </p>
             </div>
 
             <div class="btn-group">
@@ -491,8 +486,7 @@ function syncFormFields() {
     toggle('section-ssh-key', type === 'SSH' && mode === 'PRIVATE_KEY');
 
     toggle('httpBaseUrlWrap', type !== 'SSH');
-    toggle('proxyHostWrap', type !== 'SSH');
-    toggle('proxyPortWrap', type !== 'SSH');
+    toggle('serverProxyHint', type !== 'SSH');
 
     const sshAllowlistInput = document.getElementById('allowedCommandPrefixes');
     if (sshAllowlistInput) {
@@ -567,8 +561,6 @@ async function startTelegramQrLogin() {
     const apiId = parseInt(document.getElementById('telegramApiId').value || '0', 10);
     const apiHash = (document.getElementById('telegramApiHash').value || '').trim();
     const bridgeToken = (document.getElementById('telegramBridgeToken').value || '').trim();
-    const proxyHost = (document.getElementById('proxyHost').value || '').trim();
-    const proxyPort = parseInt(document.getElementById('proxyPort').value || '0', 10) || null;
 
     if (!apiId || !apiHash) {
         statusEl.textContent = '请先填写上方 api_id 和 api_hash。';
@@ -584,7 +576,7 @@ async function startTelegramQrLogin() {
         const res = await fetch('/api/connectors/telegram/auth/qr/start', {
             method: 'POST',
             headers: buildCsrfHeaders(),
-            body: JSON.stringify({ apiId, apiHash, bridgeToken, proxyHost, proxyPort })
+            body: JSON.stringify({ apiId, apiHash, bridgeToken })
         });
         const data = await res.json();
         if (!res.ok || data.ok === false) {
@@ -697,8 +689,6 @@ async function startTelegramUserLogin() {
     const apiHash = (document.getElementById('telegramApiHash').value || '').trim();
     const phone = (document.getElementById('tgAuthPhone').value || '').trim();
     const bridgeToken = (document.getElementById('telegramBridgeToken').value || '').trim();
-    const proxyHost = (document.getElementById('proxyHost').value || '').trim();
-    const proxyPort = parseInt(document.getElementById('proxyPort').value || '0', 10) || null;
 
     if (!apiId || !apiHash || !phone) {
         statusEl.textContent = '请先填写 api_id、api_hash 和带国际区号的手机号。';
@@ -709,7 +699,7 @@ async function startTelegramUserLogin() {
         const res = await fetch('/api/connectors/telegram/auth/start', {
             method: 'POST',
             headers: buildCsrfHeaders(),
-            body: JSON.stringify({ apiId, apiHash, phone, bridgeToken, proxyHost, proxyPort })
+            body: JSON.stringify({ apiId, apiHash, phone, bridgeToken })
         });
         const data = await res.json();
         if (!res.ok || data.ok === false) {

@@ -48,6 +48,8 @@ muse:
     activity-buffer-size: ${MUSE_ACTIVITY_BUFFER_SIZE:100}
     telegram-bridge-url: ${MUSE_TELEGRAM_BRIDGE_URL:http://127.0.0.1:8081}
     telegram-bridge-token: ${MUSE_TELEGRAM_BRIDGE_TOKEN:}
+    # 可选：服务端静态出站代理地址（仅限运维环境变量注入，禁止通过连接器表单或 API 覆盖；留空直连）
+    outbound-proxy-url: ${MUSE_OUTBOUND_PROXY_URL:}
   security:
     # 全局 API 允许来源 IP/CIDR 白名单（逗号分隔，留空表示不限）
     allowed-cidrs: ${MUSE_API_ALLOWED_CIDRS:}

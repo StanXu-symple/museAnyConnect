@@ -21,6 +21,7 @@ import java.net.URI;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -97,7 +98,7 @@ public class OutboundTargetPolicy {
     }
 
     /**
-     * 保存/导入连接器前校验网络配置：禁止填写自定义非官方 API Base URL 与云元数据代理主机。
+     * 保存/导入连接器前校验网络配置：禁止填写自定义非官方 API Base URL 与连接器级自定义代理。
      */
     public void validateConnectorConfig(ConnectorType type, AuthMode authMode, ConnectorConfig cfg) {
         if (cfg == null) {
@@ -105,11 +106,63 @@ public class OutboundTargetPolicy {
         }
         if (type == ConnectorType.X || type == ConnectorType.TELEGRAM) {
             validateConfiguredBaseUrl(type, authMode, cfg.getApiBaseUrl());
-            validateProxyHost(cfg.getProxyHost());
+            rejectConnectorOrRequestProxy(cfg.getProxyHost(), cfg.getProxyPort());
         }
         if (type == ConnectorType.TELEGRAM && authMode == AuthMode.BOT_TOKEN) {
             validateConfiguredBotMethods(cfg.getAllowedBotMethods());
         }
+    }
+
+    /** 禁止通过连接器表单/API 或交互登录请求体传入自定义 proxyHost / proxyPort（防止借代理探测内网或绕过 SafeDnsResolver） */
+    public void rejectConnectorOrRequestProxy(String proxyHost, Integer proxyPort) {
+        if (StringUtils.hasText(proxyHost) || (proxyPort != null && proxyPort > 0)) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_CONNECTOR_PROXY_FORBIDDEN
+            );
+        }
+    }
+
+    /**
+     * 解析并校验运维通过环境变量配置的静态出站 HTTP 代理（{@code muse.relay.outbound-proxy-url}）。
+     * 留空表示直连（强制走 {@link SafeDnsResolver.Mode#PUBLIC_OFFICIAL}）；
+     * 非空时必须为合法 {@code http://<host>:<port>} 且严禁指向云元数据或链路本地地址。
+     */
+    public Optional<ServerProxy> resolveServerHttpProxy() {
+        String raw = appProperties.getOutboundProxyUrl();
+        if (!StringUtils.hasText(raw)) {
+            return Optional.empty();
+        }
+        String trimmed = raw.trim().replaceAll(HttpConstants.TRAILING_SLASH_REGEX, RouteConstants.EMPTY);
+        URI uri;
+        try {
+            uri = URI.create(trimmed);
+        } catch (IllegalArgumentException ex) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_SERVER_PROXY_INVALID_FMT.formatted(raw)
+            );
+        }
+        boolean validScheme = HttpConstants.SCHEME_HTTP.equalsIgnoreCase(uri.getScheme());
+        String host = uri.getHost();
+        int port = uri.getPort();
+        boolean validPort = port >= 1 && port <= 65535;
+        boolean emptyPath = !StringUtils.hasText(uri.getRawPath()) || RouteConstants.ROOT.equals(uri.getRawPath());
+        if (!validScheme
+                || !StringUtils.hasText(host)
+                || !validPort
+                || !emptyPath
+                || uri.getRawUserInfo() != null
+                || uri.getRawQuery() != null
+                || uri.getRawFragment() != null
+                || SafeIpValidator.isCloudMetadataHostname(host)
+                || SafeIpValidator.isNumericCloudMetadataLiteral(host)) {
+            throw new ConnectorException(
+                    HttpStatus.BAD_REQUEST,
+                    ExceptionMessageConstants.OUTBOUND_SERVER_PROXY_INVALID_FMT.formatted(raw)
+            );
+        }
+        return Optional.of(new ServerProxy(host, port));
     }
 
     /** 校验并解析 X 官方基础地址（生产恒为 https://api.x.com 或 https://x.com） */
@@ -336,30 +389,6 @@ public class OutboundTargetPolicy {
         }
     }
 
-    /** 校验代理主机地址，禁止指向云元数据域名或 169.254.0.0/16 / fe80::/10 链路本地段 */
-    public void validateProxyHost(String rawProxyHost) {
-        if (!StringUtils.hasText(rawProxyHost)) {
-            return;
-        }
-        String host = rawProxyHost.trim();
-        int schemeIdx = host.indexOf("://");
-        if (schemeIdx >= 0) {
-            host = host.substring(schemeIdx + 3);
-        }
-        int slashIdx = host.indexOf('/');
-        if (slashIdx >= 0) {
-            host = host.substring(0, slashIdx);
-        }
-        if (!StringUtils.hasText(host)
-                || SafeIpValidator.isCloudMetadataHostname(host)
-                || SafeIpValidator.isNumericCloudMetadataLiteral(host)) {
-            throw new ConnectorException(
-                    HttpStatus.BAD_REQUEST,
-                    ExceptionMessageConstants.OUTBOUND_PROXY_HOST_BLOCKED_PREFIX + rawProxyHost
-            );
-        }
-    }
-
     private void validateConfiguredBotMethods(String rawMethods) {
         if (!StringUtils.hasText(rawMethods)) {
             return;
@@ -490,4 +519,7 @@ public class OutboundTargetPolicy {
 
     /** 校验通过后的 X 请求目标元数据 */
     public record XTargetUris(String httpMethod, String normalizedPath, URI baseUri, URI fullUri) {}
+
+    /** 服务端静态出站 HTTP 代理目标（仅来自运维环境变量 MUSE_OUTBOUND_PROXY_URL） */
+    public record ServerProxy(String host, int port) {}
 }

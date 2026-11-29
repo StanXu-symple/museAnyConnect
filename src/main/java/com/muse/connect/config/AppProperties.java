@@ -18,6 +18,8 @@ public class AppProperties {
     private String telegramBridgeUrl = TelegramRelayConstants.DEFAULT_BRIDGE_URL;
     /** Telegram 个人账号侧车默认共享鉴权令牌（可选） */
     private String telegramBridgeToken = RouteConstants.EMPTY;
+    /** 服务端静态出站 HTTP 代理地址（可选，仅限运维环境变量配置，例如 http://127.0.0.1:7890；留空直连） */
+    private String outboundProxyUrl = RouteConstants.EMPTY;
 
     public int getDefaultTimeoutMs() {
         return defaultTimeoutMs;
@@ -51,5 +53,13 @@ public class AppProperties {
 
     public void setTelegramBridgeToken(String telegramBridgeToken) {
         this.telegramBridgeToken = telegramBridgeToken == null ? RouteConstants.EMPTY : telegramBridgeToken.trim();
+    }
+
+    public String getOutboundProxyUrl() {
+        return outboundProxyUrl;
+    }
+
+    public void setOutboundProxyUrl(String outboundProxyUrl) {
+        this.outboundProxyUrl = outboundProxyUrl == null ? RouteConstants.EMPTY : outboundProxyUrl.trim();
     }
 }

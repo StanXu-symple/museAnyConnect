@@ -202,13 +202,41 @@ class OutboundSecurityUnitTest {
                     .isInstanceOf(ConnectorException.class);
         }
 
-        // 代理主机拦截云元数据，但放行本地常用代理
-        policy.validateProxyHost("127.0.0.1");
-        policy.validateProxyHost("socks5://127.0.0.1");
-        assertThatThrownBy(() -> policy.validateProxyHost("169.254.169.254"))
-                .isInstanceOf(ConnectorException.class);
-        assertThatThrownBy(() -> policy.validateProxyHost("http://metadata.google.internal"))
-                .isInstanceOf(ConnectorException.class);
+        // 禁止在连接器级或请求体中自定义任意 proxyHost / proxyPort（包含 10.x / 192.168.x / 127.0.0.1 / user@169.254.169.254:80）
+        for (String forbiddenProxy : new String[]{
+                "127.0.0.1", "10.0.0.1", "192.168.1.1", "host.docker.internal",
+                "169.254.169.254", "http://user@169.254.169.254:80", "socks5://127.0.0.1"
+        }) {
+            ConnectorConfig badProxyCfg = new ConnectorConfig();
+            badProxyCfg.setProxyHost(forbiddenProxy);
+            badProxyCfg.setProxyPort(7890);
+            assertThatThrownBy(() -> policy.validateConnectorConfig(ConnectorType.X, AuthMode.BEARER_TOKEN, badProxyCfg))
+                    .as("预期禁止连接器级自定义代理: %s", forbiddenProxy)
+                    .isInstanceOf(ConnectorException.class);
+            assertThatThrownBy(() -> policy.rejectConnectorOrRequestProxy(forbiddenProxy, 7890))
+                    .isInstanceOf(ConnectorException.class);
+        }
+
+        // 仅允许运维通过服务端环境变量 MUSE_OUTBOUND_PROXY_URL 静态配置代理（默认空直连，且拦截元数据/userinfo/非法格式）
+        assertThat(policy.resolveServerHttpProxy()).isEmpty();
+        props.setOutboundProxyUrl("http://127.0.0.1:7890");
+        assertThat(policy.resolveServerHttpProxy())
+                .contains(new OutboundTargetPolicy.ServerProxy("127.0.0.1", 7890));
+        for (String badServerProxy : new String[]{
+                "http://169.254.169.254:80",
+                "http://a@169.254.169.254:80",
+                "http://metadata.google.internal:80",
+                "http://[fe80::1]:8080",
+                "http://127.0.0.1",
+                "http://127.0.0.1:7890/path",
+                "https://127.0.0.1:7890"
+        }) {
+            props.setOutboundProxyUrl(badServerProxy);
+            assertThatThrownBy(policy::resolveServerHttpProxy)
+                    .as("预期拒绝非法服务端静态代理配置: %s", badServerProxy)
+                    .isInstanceOf(ConnectorException.class);
+        }
+        props.setOutboundProxyUrl("");
     }
 
     @Test

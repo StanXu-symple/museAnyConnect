@@ -175,8 +175,6 @@ class TelegramUserRelayIntegrationTest {
             cfg.setTelegramSession("tg_sess_v1:raw-session-secret");
             cfg.setTelegramBridgeToken(BRIDGE_TOKEN);
             cfg.setDefaultChatId("-100888999");
-            cfg.setProxyHost("socks5://127.0.0.1");
-            cfg.setProxyPort(1080);
             profile.setConfig(cfg);
 
             mockMvc.perform(post("/api/connectors")
@@ -198,8 +196,6 @@ class TelegramUserRelayIntegrationTest {
             updateCfg.setTelegramSession("****");
             updateCfg.setTelegramBridgeToken("****");
             updateCfg.setDefaultChatId("-100888999");
-            updateCfg.setProxyHost("socks5://127.0.0.1");
-            updateCfg.setProxyPort(1080);
             profile.setName("Muse 个人号（已更新）");
             profile.setConfig(updateCfg);
 
@@ -211,7 +207,7 @@ class TelegramUserRelayIntegrationTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.name").value("Muse 个人号（已更新）"));
 
-            // 3. 连通性测试：应转发至 /bridge/me 并携带完整原密钥、代理信息与 X-Bridge-Token
+            // 3. 连通性测试：应转发至 /bridge/me 并携带完整原密钥与 X-Bridge-Token（不携带请求级代理）
             mockMvc.perform(post("/api/connectors/tg-user-mock/test")
                             .header(RelayAuthFilter.HEADER_NAME, apiKey))
                     .andExpect(status().isOk())
@@ -224,8 +220,8 @@ class TelegramUserRelayIntegrationTest {
             assertThat(mePayload.get("apiId").asInt()).isEqualTo(123456);
             assertThat(mePayload.get("apiHash").asText()).isEqualTo("hash-secret-xyz");
             assertThat(mePayload.get("sessionString").asText()).isEqualTo("tg_sess_v1:raw-session-secret");
-            assertThat(mePayload.get("proxyHost").asText()).isEqualTo("socks5://127.0.0.1");
-            assertThat(mePayload.get("proxyPort").asInt()).isEqualTo(1080);
+            assertThat(mePayload.has("proxyHost")).isFalse();
+            assertThat(mePayload.has("proxyPort")).isFalse();
 
             // 4. 列举对话/群组列表
             mockMvc.perform(get("/api/relay/telegram/tg-user-mock/dialogs")

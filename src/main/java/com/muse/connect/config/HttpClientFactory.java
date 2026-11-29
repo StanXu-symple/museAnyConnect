@@ -39,6 +39,7 @@ import java.net.URI;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -121,20 +122,16 @@ public class HttpClientFactory implements DisposableBean {
         publicClients.clear();
     }
 
+    /**
+     * 获取公网官方通道客户端：完全忽略连接器级 proxyHost/proxyPort（防止应用层借代理探测内网或绕过 SafeDnsResolver），
+     * 默认严格直连并绑定 {@link SafeDnsResolver.Mode#PUBLIC_OFFICIAL}；仅当运维在服务端静态配置
+     * {@code MUSE_OUTBOUND_PROXY_URL} 时才经由该固定代理转发官方 HTTPS 请求。
+     */
     private CloseableHttpClient getPublicClient(ConnectorConfig config) {
-        String rawProxyHost = (config != null && StringUtils.hasText(config.getProxyHost()))
-                ? config.getProxyHost().trim()
-                : RouteConstants.EMPTY;
-        Integer proxyPort = config != null ? config.getProxyPort() : null;
-        boolean useProxy = !rawProxyHost.isEmpty() && proxyPort != null && proxyPort > 0;
-        String cleanProxyHost = useProxy ? stripProxyScheme(rawProxyHost) : RouteConstants.EMPTY;
-        if (useProxy) {
-            targetPolicy.validateProxyHost(cleanProxyHost);
-        }
-
-        String cacheKey = useProxy
-                ? (cleanProxyHost + HttpConstants.COLON + proxyPort)
-                : HttpConstants.PROXY_DIRECT_KEY;
+        Optional<OutboundTargetPolicy.ServerProxy> serverProxy = targetPolicy.resolveServerHttpProxy();
+        String cacheKey = serverProxy
+                .map(p -> p.host() + HttpConstants.COLON + p.port())
+                .orElse(HttpConstants.PROXY_DIRECT_KEY);
 
         return publicClients.computeIfAbsent(cacheKey, key -> {
             if (HttpConstants.PROXY_DIRECT_KEY.equals(key)) {
@@ -144,10 +141,11 @@ public class HttpClientFactory implements DisposableBean {
                 );
                 return buildClient(publicResolver, null, MAX_CONN_TOTAL, MAX_CONN_PER_ROUTE);
             }
-            // 使用用户显式配置的 HTTP 代理时，目标域名已由 OutboundTargetPolicy 锁定为官方 HTTPS，
+            OutboundTargetPolicy.ServerProxy sp = serverProxy.orElseThrow();
+            // 仅使用运维静态配置代理时，目标域名已由 OutboundTargetPolicy 锁定为官方 HTTPS，
             // 对代理主机本身仍强制拦截云元数据与链路本地段
             DnsResolver proxySafeResolver = new ProxyMetadataBlockingDnsResolver();
-            HttpHost proxy = new HttpHost(HttpConstants.SCHEME_HTTP, cleanProxyHost, proxyPort);
+            HttpHost proxy = new HttpHost(HttpConstants.SCHEME_HTTP, sp.host(), sp.port());
             return buildClient(proxySafeResolver, proxy, MAX_CONN_TOTAL, MAX_CONN_PER_ROUTE);
         });
     }
@@ -258,16 +256,6 @@ public class HttpClientFactory implements DisposableBean {
             }
             return out.toString(StandardCharsets.UTF_8);
         }
-    }
-
-    private String stripProxyScheme(String rawProxyHost) {
-        String s = rawProxyHost;
-        int idx = s.indexOf("://");
-        if (idx >= 0) {
-            s = s.substring(idx + 3);
-        }
-        int slash = s.indexOf('/');
-        return slash >= 0 ? s.substring(0, slash) : s;
     }
 
     private void closeQuietly(CloseableHttpClient client) {
