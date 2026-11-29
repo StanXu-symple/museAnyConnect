@@ -10,27 +10,27 @@ public final class LogMessageConstants {
         throw new UnsupportedOperationException("常量类禁止实例化");
     }
 
-    /** 管理员登录认证启用（预哈希密码模式） */
-    public static final String AUTH_ENABLED_PREHASHED =
-            "Admin login authentication ENABLED for user '{}' using PBKDF2 password hash.";
-    /** 管理员登录认证启用（默认回退密码告警） */
-    public static final String AUTH_ENABLED_DEFAULT_PASSWORD_WARN =
-            "Admin login authentication ENABLED for user '{}' using default fallback password. Override MUSE_ADMIN_PASSWORD or MUSE_ADMIN_PASSWORD_HASH before exposing publicly.";
     /** 管理员登录认证启用（内存派生 PBKDF2 模式） */
     public static final String AUTH_ENABLED_IN_MEMORY_HASH =
-            "Admin login authentication ENABLED for user '{}' (password hashed in memory via PBKDF2-HMAC-SHA256).";
+            "Admin login authentication ENABLED for user '{}' (loaded from {} and hashed in memory via PBKDF2-HMAC-SHA256).";
+    /** 首次启动自动生成初始化凭据文件提示 */
+    public static final String INIT_CREDENTIALS_GENERATED_INFO =
+            "Generated initial random admin password and bootstrap API key at '{}'. Inspect this file inside your mounted data volume to sign in.";
+    /** 启动时加载已有初始化凭据文件提示 */
+    public static final String INIT_CREDENTIALS_LOADED_INFO =
+            "Loaded persisted bootstrap credentials from '{}'.";
     /** 管理员登录失败过多触发 IP 临时锁定 */
     public static final String AUTH_IP_LOCKED_WARN =
             "Admin login temporarily locked for IP '{}' after {} failed attempts.";
     /** API 鉴权失败过多触发 IP 临时锁定 */
     public static final String API_AUTH_IP_LOCKED_WARN =
             "API authentication temporarily locked for IP '{}' after {} failed attempts.";
-    /** 启用环境变量引导 API Key 告警 */
-    public static final String API_BOOTSTRAP_KEY_WARN =
-            "Legacy bootstrap MUSE_RELAY_API_KEY is active (restricted to data-plane scopes only; admin management endpoints are blocked). Prefer managed keys via /api-keys.";
-    /** 未配置环境变量引导 API Key 提示 */
+    /** 启用初始化引导 API Key 提示 */
+    public static final String API_BOOTSTRAP_KEY_INFO =
+            "Bootstrap API key from '{}' is active (restricted to data-plane scopes only; admin management endpoints are blocked). You can also issue scoped keys via /api-keys.";
+    /** 未启用初始化引导 API Key 提示 */
     public static final String API_BOOTSTRAP_KEY_DISABLED_INFO =
-            "No static MUSE_RELAY_API_KEY configured; API machine access uses managed keys from /api-keys (loaded {} active key(s)).";
+            "Bootstrap API key is empty in '{}'; API machine access uses managed keys from /api-keys (loaded {} active key(s)).";
     /** API 密钥签发日志 */
     public static final String API_KEY_CREATED_INFO =
             "Issued new API key '{}' (prefix={}, scopes={}, profiles={}, ttlDays={}).";

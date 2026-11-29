@@ -33,6 +33,7 @@ public class DataDirectoryInitializer implements BeanFactoryPostProcessor, Envir
             return;
         }
         createDirectoryIfConfigured(environment.getProperty(StorageConstants.PROP_DATA_DIR));
+        createDirectoryIfConfigured(environment.getProperty(StorageConstants.PROP_INIT_DIR));
         createDirectoryIfConfigured(environment.getProperty(StorageConstants.PROP_SQLITE_DIR));
         createDirectoryIfConfigured(environment.getProperty(StorageConstants.PROP_LOG_DIR));
 

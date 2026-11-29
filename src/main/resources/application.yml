@@ -40,11 +40,10 @@ logging:
 muse:
   data:
     dir: ${MUSE_DATA_DIR:./data}
+    init-dir: ${MUSE_INIT_DIR:${muse.data.dir}/init}
     sqlite-dir: ${MUSE_SQLITE_DIR:${muse.data.dir}/sqlite}
     log-dir: ${MUSE_LOG_DIR:${muse.data.dir}/logs}
   relay:
-    # 可选的环境变量引导 API Key（留空表示禁用静态回退密钥，推荐在控制台 /api-keys 签发托管密钥）
-    api-key: ${MUSE_RELAY_API_KEY:}
     default-timeout-ms: ${MUSE_DEFAULT_TIMEOUT_MS:15000}
     activity-buffer-size: ${MUSE_ACTIVITY_BUFFER_SIZE:100}
     telegram-bridge-url: ${MUSE_TELEGRAM_BRIDGE_URL:http://127.0.0.1:8081}
@@ -52,7 +51,7 @@ muse:
   security:
     # 全局 API 允许来源 IP/CIDR 白名单（逗号分隔，留空表示不限）
     allowed-cidrs: ${MUSE_API_ALLOWED_CIDRS:}
-    # 受信任的反向代理 IP/CIDR 列表（仅命中时才解析 X-Forwarded-For / X-Forwarded-Proto）
+    # 受信任反向代理 IP/CIDR 列表（仅命中时才解析 X-Forwarded-For / X-Forwarded-Proto）
     trusted-proxies: ${MUSE_TRUSTED_PROXIES:}
     # API 密钥默认每分钟最大请求数（RPM）
     rate-limit-rpm: ${MUSE_API_RATE_LIMIT_RPM:120}
@@ -67,9 +66,8 @@ muse:
     # 平滑轮换 API Key 时旧密钥自动保留的宽限小时数（0 表示立即吊销旧密钥）
     rotation-grace-hours: ${MUSE_API_ROTATION_GRACE_HOURS:24}
   auth:
+    # 首次初始化生成凭据文件时的默认管理员用户名（实际密码与初始 API Key 由程序生成并持久化在 ${muse.data.init-dir}/credentials.properties）
     username: ${MUSE_ADMIN_USERNAME:admin}
-    password: ${MUSE_ADMIN_PASSWORD:123456}
-    password-hash: ${MUSE_ADMIN_PASSWORD_HASH:}
     session-ttl-minutes: ${MUSE_AUTH_SESSION_TTL_MINUTES:720}
     max-failed-attempts: ${MUSE_AUTH_MAX_FAILED_ATTEMPTS:5}
     lockout-minutes: ${MUSE_AUTH_LOCKOUT_MINUTES:15}

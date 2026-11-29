@@ -1,28 +1,54 @@
 package com.muse.connect.service;
 
-import com.muse.connect.config.AppProperties;
 import com.muse.connect.config.AuthProperties;
+import com.muse.connect.constant.SecurityConstants;
+import com.muse.connect.security.BootstrapCredentialsManager;
 import com.muse.connect.service.AdminAuthService.AdminSession;
 import com.muse.connect.service.AdminAuthService.AuthResult;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.BufferedReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/**
+ * 管理员认证服务与数据卷初始化凭据文件（data/init/credentials.properties）单元测试。
+ */
 class AdminAuthServiceTest {
 
     @Test
-    void hashesPlainPasswordClearsConfigAndAuthenticates() {
+    void autoGeneratesStrongCredentialsInInitDirAndReusesAcrossRestarts(@TempDir Path tempInitDir) throws Exception {
         AuthProperties props = new AuthProperties();
-        props.setUsername("ops");
-        props.setPassword("Str0ng!Pass");
+        props.setUsername("opsadmin");
 
-        AdminAuthService service = new AdminAuthService(props);
+        // 1. 首次启动：文件不存在时自动生成高熵随机密码与初始 API Key，并写入持久化目录
+        BootstrapCredentialsManager firstBoot = new BootstrapCredentialsManager(tempInitDir, props.getUsername());
+        Path file = firstBoot.getCredentialsFilePath();
+        assertThat(firstBoot.isNewlyGenerated()).isTrue();
+        assertThat(Files.exists(file)).isTrue();
 
+        Properties persisted = loadProps(file);
+        String generatedPassword = persisted.getProperty(SecurityConstants.INIT_PROP_ADMIN_PASSWORD);
+        String generatedApiKey = persisted.getProperty(SecurityConstants.INIT_PROP_RELAY_API_KEY);
+        assertThat(persisted.getProperty(SecurityConstants.INIT_PROP_ADMIN_USERNAME)).isEqualTo("opsadmin");
+        assertThat(generatedPassword).isNotBlank().hasSizeGreaterThanOrEqualTo(20).isNotEqualTo("123456");
+        assertThat(generatedApiKey).startsWith(SecurityConstants.INIT_API_KEY_PREFIX).isNotEqualTo("123456789");
+
+        AdminAuthService service = new AdminAuthService(props, firstBoot);
+        // 消费后管理器内存中的明文密码副本必须被清除
+        assertThat(firstBoot.consumeAdminPassword()).isNull();
         assertThat(service.isEnabled()).isTrue();
-        assertThat(props.getPassword()).isEmpty();
 
-        AuthResult ok = service.authenticate("ops", "Str0ng!Pass", "10.0.0.1");
+        // 拒绝旧硬编码弱密码 123456，接受生成的随机强密码
+        assertThat(service.authenticate("opsadmin", "123456", "10.0.0.1").status())
+                .isEqualTo(AuthResult.Status.INVALID_CREDENTIALS);
+        AuthResult ok = service.authenticate("opsadmin", generatedPassword, "10.0.0.1");
         assertThat(ok.status()).isEqualTo(AuthResult.Status.SUCCESS);
         assertThat(ok.session()).isNotNull();
         assertThat(service.resolveSession(ok.session().id())).isPresent();
@@ -31,39 +57,37 @@ class AdminAuthServiceTest {
 
         service.invalidateSession(ok.session().id());
         assertThat(service.resolveSession(ok.session().id())).isEmpty();
+
+        // 2. 模拟重启：文件已存在时直接复用既有凭据，不覆盖重写
+        BootstrapCredentialsManager secondBoot = new BootstrapCredentialsManager(tempInitDir, "ignored-user");
+        assertThat(secondBoot.isNewlyGenerated()).isFalse();
+        assertThat(secondBoot.getAdminUsername()).isEqualTo("opsadmin");
+        assertThat(secondBoot.consumeAdminPassword()).isEqualTo(generatedPassword);
+        assertThat(secondBoot.consumeBootstrapApiKey()).isEqualTo(generatedApiKey);
     }
 
     @Test
-    void supportsPreHashedPbkdf2PasswordAndRejectsMalformedHash() {
-        String encoded = AdminAuthService.hashPassword("HashedSecret#1", 10_000);
-        assertThat(encoded).startsWith("pbkdf2$10000$");
+    void rejectsExistingCredentialsFileWithBlankAdminPassword(@TempDir Path tempInitDir) throws Exception {
+        Path file = tempInitDir.resolve("credentials.properties");
+        Files.writeString(file, "admin.username=admin\nadmin.password=\nrelay.api-key=mk_init_abc\n", StandardCharsets.UTF_8);
 
-        AuthProperties props = new AuthProperties();
-        props.setUsername("admin");
-        props.setPasswordHash(encoded);
-
-        AdminAuthService service = new AdminAuthService(props);
-        assertThat(service.authenticate("admin", "HashedSecret#1", "127.0.0.1").status())
-                .isEqualTo(AuthResult.Status.SUCCESS);
-        assertThat(service.authenticate("admin", "wrong", "127.0.0.1").status())
-                .isEqualTo(AuthResult.Status.INVALID_CREDENTIALS);
-
-        AuthProperties badProps = new AuthProperties();
-        badProps.setPasswordHash("not-a-valid-hash");
-        assertThatThrownBy(() -> new AdminAuthService(badProps))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BootstrapCredentialsManager(tempInitDir, "admin"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("admin.password");
     }
 
     @Test
-    void locksOutIpAfterConfiguredFailedAttemptsAndEnforcesSessionCap() {
+    void locksOutIpAfterConfiguredFailedAttemptsAndEnforcesSessionCap(@TempDir Path tempInitDir) throws Exception {
+        Path file = tempInitDir.resolve("credentials.properties");
+        Files.writeString(file, "admin.username=admin\nadmin.password=StrongTestPass!2026\nrelay.api-key=\n", StandardCharsets.UTF_8);
+
         AuthProperties props = new AuthProperties();
-        props.setUsername("admin");
-        props.setPassword("secret");
         props.setMaxFailedAttempts(2);
         props.setLockoutMinutes(10);
         props.setMaxSessions(2);
 
-        AdminAuthService service = new AdminAuthService(props);
+        BootstrapCredentialsManager manager = new BootstrapCredentialsManager(tempInitDir, "admin");
+        AdminAuthService service = new AdminAuthService(props, manager);
 
         assertThat(service.authenticate("admin", "bad1", "192.168.1.50").status())
                 .isEqualTo(AuthResult.Status.INVALID_CREDENTIALS);
@@ -72,9 +96,9 @@ class AdminAuthServiceTest {
         assertThat(locked.retryAfterSeconds()).isPositive();
 
         // 其他 IP 不受锁定影响
-        AdminSession s1 = service.authenticate("admin", "secret", "192.168.1.51").session();
-        AdminSession s2 = service.authenticate("admin", "secret", "192.168.1.51").session();
-        AdminSession s3 = service.authenticate("admin", "secret", "192.168.1.51").session();
+        AdminSession s1 = service.authenticate("admin", "StrongTestPass!2026", "192.168.1.51").session();
+        AdminSession s2 = service.authenticate("admin", "StrongTestPass!2026", "192.168.1.51").session();
+        AdminSession s3 = service.authenticate("admin", "StrongTestPass!2026", "192.168.1.51").session();
         assertThat(s1).isNotNull();
         assertThat(s2).isNotNull();
         assertThat(s3).isNotNull();
@@ -82,26 +106,11 @@ class AdminAuthServiceTest {
         assertThat(service.resolveSession(s3.id())).isPresent();
     }
 
-    @Test
-    void fallsBackToHardcodedDefaultsWhenUnconfiguredOrBlank() {
-        AuthProperties blankAuth = new AuthProperties();
-        blankAuth.setPassword("   ");
-        AdminAuthService service = new AdminAuthService(blankAuth);
-
-        assertThat(service.isEnabled()).isTrue();
-        assertThat(blankAuth.getPassword()).isEmpty();
-        assertThat(service.authenticate("admin", AuthProperties.DEFAULT_PASSWORD, "127.0.0.1").status())
-                .isEqualTo(AuthResult.Status.SUCCESS);
-        assertThat(service.authenticate("admin", "wrong", "127.0.0.1").status())
-                .isEqualTo(AuthResult.Status.INVALID_CREDENTIALS);
-
-        AppProperties appProps = new AppProperties();
-        assertThat(appProps.getApiKey()).isEmpty();
-        appProps.setApiKey("   ");
-        assertThat(appProps.getApiKey()).isEmpty();
-        appProps.setApiKey("custom-key");
-        assertThat(appProps.getApiKey()).isEqualTo("custom-key");
-        appProps.clearApiKey();
-        assertThat(appProps.getApiKey()).isEmpty();
+    private Properties loadProps(Path file) throws Exception {
+        Properties props = new Properties();
+        try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            props.load(reader);
+        }
+        return props;
     }
 }

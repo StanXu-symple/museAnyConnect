@@ -1,6 +1,8 @@
 package com.muse.connect;
 
+import com.muse.connect.TestCredentialsHelper.Credentials;
 import com.muse.connect.config.RelayAuthFilter;
+import com.muse.connect.security.BootstrapCredentialsManager;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,11 +31,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
+        "muse.data.init-dir=./target/test-data/init-admin-auth",
         "muse.auth.username=opsadmin",
-        "muse.auth.password=SecretPass!2026",
         "muse.auth.max-failed-attempts=3",
-        "muse.auth.lockout-minutes=15",
-        "muse.relay.api-key=machine-secret-key"
+        "muse.auth.lockout-minutes=15"
 })
 class AdminAuthIntegrationTest {
 
@@ -42,8 +43,15 @@ class AdminAuthIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private BootstrapCredentialsManager credentialsManager;
+
     @Test
     void protectsWebAndApiWithLoginCsrfRateLimitAndApiKey() throws Exception {
+        Credentials creds = TestCredentialsHelper.read(credentialsManager);
+        assertThat(creds.password()).isNotBlank().isNotEqualTo("123456");
+        assertThat(creds.apiKey()).isNotBlank().isNotEqualTo("123456789");
+
         // 1. 公开健康检查端点无需登录即可访问
         mockMvc.perform(get("/health"))
                 .andExpect(status().isOk())
@@ -72,22 +80,22 @@ class AdminAuthIntegrationTest {
         mockMvc.perform(get("/api/connectors/export"))
                 .andExpect(status().isUnauthorized());
 
-        // 3. 机器 API 调用方携带 X-Muse-Key 可访问数据面只读/中转接口，但禁止访问连接器管理与明文导出接口
-        mockMvc.perform(get("/api/stats").header(RelayAuthFilter.HEADER_NAME, "machine-secret-key"))
+        // 3. 机器 API 调用方携带初始化配置文件生成的 X-Muse-Key 可访问数据面只读/中转接口，但禁止访问连接器管理与明文导出接口
+        mockMvc.perform(get("/api/stats").header(RelayAuthFilter.HEADER_NAME, creds.apiKey()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.stats.connectorCount").isNumber());
 
-        mockMvc.perform(get("/api/connectors/export").header(RelayAuthFilter.HEADER_NAME, "machine-secret-key"))
+        mockMvc.perform(get("/api/connectors/export").header(RelayAuthFilter.HEADER_NAME, creds.apiKey()))
                 .andExpect(status().isForbidden());
 
-        // 4. 连续登录失败 3 次后触发 IP 临时锁定
+        // 4. 连续登录失败 3 次后触发 IP 临时锁定（且旧硬编码密码 123456 必然失败）
         mockMvc.perform(post("/login")
                         .with(req -> {
                             req.setRemoteAddr("203.0.113.10");
                             return req;
                         })
-                        .param("username", "opsadmin")
-                        .param("password", "wrong1"))
+                        .param("username", creds.username())
+                        .param("password", "123456"))
                 .andExpect(status().isUnauthorized());
 
         mockMvc.perform(post("/login")
@@ -95,7 +103,7 @@ class AdminAuthIntegrationTest {
                             req.setRemoteAddr("203.0.113.10");
                             return req;
                         })
-                        .param("username", "opsadmin")
+                        .param("username", creds.username())
                         .param("password", "wrong2"))
                 .andExpect(status().isUnauthorized());
 
@@ -104,19 +112,19 @@ class AdminAuthIntegrationTest {
                             req.setRemoteAddr("203.0.113.10");
                             return req;
                         })
-                        .param("username", "opsadmin")
+                        .param("username", creds.username())
                         .param("password", "wrong3"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().exists(HttpHeaders.RETRY_AFTER));
 
-        // 5. 未锁定 IP 正常登录后下发 HttpOnly SameSite=Lax Cookie，并忽略不安全的 next 跳转地址
+        // 5. 未锁定 IP 使用 data/init/credentials.properties 中的随机强密码正常登录
         MvcResult loginResult = mockMvc.perform(post("/login")
                         .with(req -> {
                             req.setRemoteAddr("198.51.100.20");
                             return req;
                         })
-                        .param("username", "opsadmin")
-                        .param("password", "SecretPass!2026")
+                        .param("username", creds.username())
+                        .param("password", creds.password())
                         .param("next", "//evil.example/steal"))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/"))
@@ -131,7 +139,7 @@ class AdminAuthIntegrationTest {
         // 6. 已认证访问控制台首页可正常渲染用户信息与 CSRF 令牌
         MvcResult homeResult = mockMvc.perform(get("/").cookie(sessionCookie))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("opsadmin")))
+                .andExpect(content().string(containsString(creds.username())))
                 .andExpect(content().string(containsString("退出")))
                 .andReturn();
 
@@ -168,7 +176,7 @@ class AdminAuthIntegrationTest {
 
         // 删除连接器属于管理面接口，API Key 必须被拒绝（403），仅允许管理员会话 + CSRF 执行
         mockMvc.perform(delete("/api/connectors/tg-auth-test")
-                        .header(RelayAuthFilter.HEADER_NAME, "machine-secret-key"))
+                        .header(RelayAuthFilter.HEADER_NAME, creds.apiKey()))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(delete("/api/connectors/tg-auth-test")

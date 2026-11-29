@@ -6,7 +6,7 @@
 - **Java 版本**：JDK 17（可使用 `record`、`switch` 表达式、文本块、原生 `java.net.http.HttpClient`）。
 - **Spring Boot**：3.5.x（Maven 构建）。
 - **数据库**：SQLite 轻量级嵌入式文件数据库（`org.xerial:sqlite-jdbc`，WAL 模式，默认路径 `${MUSE_DATA_DIR}/sqlite/muse-connect.db`），仅使用 `spring-boot-starter-jdbc`（`JdbcTemplate`），**禁止引入 JPA / Hibernate / MyBatis**，以保持极低的内存占用与启动开销。
-- **数据卷与日志**：统一挂载 `/data`（本地默认 `./data`），内部包含 `sqlite/`（数据库文件）与 `logs/`（滚动日志文件）。
+- **数据卷与日志**：统一挂载 `/data`（本地默认 `./data`），内部包含 `init/`（首次启动自动生成的初始化凭据文件 `credentials.properties`，0600 权限，严禁使用硬编码或环境变量兜底密码）、`sqlite/`（数据库文件）与 `logs/`（滚动日志文件）。
 - **前端**：Thymeleaf + 原生 HTML/CSS/JS，**禁止引入前端打包工具链（Node/Webpack/Vite）**。
 - **SSH**：`com.github.mwiede:jsch`，每次请求独立建立并及时关闭 Session/Channel，禁止泄漏连接。
 

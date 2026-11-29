@@ -1,7 +1,6 @@
 package com.muse.connect.service;
 
 import com.muse.connect.config.ApiSecurityProperties;
-import com.muse.connect.config.AppProperties;
 import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.LogMessageConstants;
 import com.muse.connect.constant.RouteConstants;
@@ -10,6 +9,7 @@ import com.muse.connect.model.ApiKeyRecord;
 import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.repository.ApiKeyRepository;
 import com.muse.connect.security.ApiRoutePolicy.RouteRequirement;
+import com.muse.connect.security.BootstrapCredentialsManager;
 import com.muse.connect.security.CidrMatcher;
 import com.muse.connect.security.IpFailureLockoutGuard;
 import com.muse.connect.security.IpFailureLockoutGuard.LockoutOutcome;
@@ -74,8 +74,8 @@ public class ApiKeyService {
 
     public ApiKeyService(
             ApiKeyRepository repository,
-            AppProperties appProperties,
-            ApiSecurityProperties securityProperties
+            ApiSecurityProperties securityProperties,
+            BootstrapCredentialsManager credentialsManager
     ) {
         this.repository = repository;
         this.securityProperties = securityProperties;
@@ -85,14 +85,12 @@ public class ApiKeyService {
                 Duration.ofMinutes(securityProperties.getLockoutMinutes())
         );
 
-        String configuredEnvKey = appProperties.getApiKey();
-        if (StringUtils.hasText(configuredEnvKey)) {
+        String initBootstrapKey = credentialsManager.consumeBootstrapApiKey();
+        if (StringUtils.hasText(initBootstrapKey)) {
             this.bootstrapSalt = randomBytes(SALT_BYTES);
-            this.bootstrapHash = sha256Salted(this.bootstrapSalt, configuredEnvKey.trim());
+            this.bootstrapHash = sha256Salted(this.bootstrapSalt, initBootstrapKey.trim());
             this.bootstrapKeyEnabled = true;
-            // 在内存中完成摘要派生后立即清除配置对象中的明文副本
-            appProperties.clearApiKey();
-            log.warn(LogMessageConstants.API_BOOTSTRAP_KEY_WARN);
+            log.info(LogMessageConstants.API_BOOTSTRAP_KEY_INFO, credentialsManager.getCredentialsFilePath());
         } else {
             this.bootstrapSalt = null;
             this.bootstrapHash = null;
@@ -101,7 +99,11 @@ public class ApiKeyService {
 
         reloadCache();
         if (!this.bootstrapKeyEnabled) {
-            log.info(LogMessageConstants.API_BOOTSTRAP_KEY_DISABLED_INFO, countActiveKeys());
+            log.info(
+                    LogMessageConstants.API_BOOTSTRAP_KEY_DISABLED_INFO,
+                    credentialsManager.getCredentialsFilePath(),
+                    countActiveKeys()
+            );
         }
     }
 

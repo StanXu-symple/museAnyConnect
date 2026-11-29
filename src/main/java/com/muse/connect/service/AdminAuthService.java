@@ -5,6 +5,7 @@ import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.LogMessageConstants;
 import com.muse.connect.constant.RouteConstants;
 import com.muse.connect.constant.SecurityConstants;
+import com.muse.connect.security.BootstrapCredentialsManager;
 import com.muse.connect.security.IpFailureLockoutGuard;
 import com.muse.connect.security.IpFailureLockoutGuard.LockoutOutcome;
 import org.slf4j.Logger;
@@ -28,18 +29,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 基于环境变量注入凭据的内存管理员认证服务。
- * 采用 PBKDF2-HMAC-SHA256 慢哈希、有界会话存储、CSRF 令牌与按 IP 限流机制。
- * 不在 SQLite 中保存任何认证状态，确保数据库严格保持单表极简设计。
+ * 基于数据卷初始化凭据文件的内存管理员认证服务。
+ * 启动时从 {@link BootstrapCredentialsManager} 读取凭据并立即派生为 PBKDF2-HMAC-SHA256 内存摘要（清除明文），
+ * 搭配有界会话存储、CSRF 令牌与按 IP 防爆破锁定，不向 SQLite 写入任何会话状态。
  */
 @Service
 public class AdminAuthService {
 
     private static final Logger log = LoggerFactory.getLogger(AdminAuthService.class);
 
-    public static final String HASH_PREFIX = SecurityConstants.PBKDF2_HASH_PREFIX;
     public static final int DEFAULT_PBKDF2_ITERATIONS = 120_000;
-    private static final int MIN_PBKDF2_ITERATIONS = 10_000;
     private static final int SALT_BYTES = 16;
     private static final int KEY_BITS = 256;
 
@@ -54,40 +53,32 @@ public class AdminAuthService {
     private final ConcurrentHashMap<String, AdminSession> sessions = new ConcurrentHashMap<>();
     private final IpFailureLockoutGuard loginFailureGuard;
 
-    public AdminAuthService(AuthProperties properties) {
+    public AdminAuthService(AuthProperties properties, BootstrapCredentialsManager credentialsManager) {
         this.properties = properties;
         this.loginFailureGuard = new IpFailureLockoutGuard(
                 properties.getMaxFailedAttempts(),
                 Duration.ofMinutes(properties.getLockoutMinutes())
         );
-        this.adminUsername = StringUtils.hasText(properties.getUsername())
-                ? properties.getUsername().trim()
-                : SecurityConstants.DEFAULT_ADMIN_USERNAME;
 
-        if (StringUtils.hasText(properties.getPasswordHash())) {
-            ParsedHash parsed = parseHash(properties.getPasswordHash());
-            this.pbkdf2Iterations = parsed.iterations();
-            this.passwordSalt = parsed.salt();
-            this.passwordHash = parsed.hash();
-            this.enabled = true;
-            properties.clearPassword();
-            log.info(LogMessageConstants.AUTH_ENABLED_PREHASHED, adminUsername);
-        } else {
-            boolean usingDefaultPassword = !StringUtils.hasText(properties.getPassword());
-            String effectivePassword = usingDefaultPassword ? AuthProperties.DEFAULT_PASSWORD : properties.getPassword();
-            byte[] salt = randomBytes(SALT_BYTES);
-            this.pbkdf2Iterations = DEFAULT_PBKDF2_ITERATIONS;
-            this.passwordSalt = salt;
-            this.passwordHash = deriveKey(effectivePassword.toCharArray(), salt, DEFAULT_PBKDF2_ITERATIONS);
-            this.enabled = true;
-            // 在内存中完成哈希派生后立即清除配置对象里的明文密码副本
-            properties.clearPassword();
-            if (usingDefaultPassword || AuthProperties.DEFAULT_PASSWORD.equals(effectivePassword)) {
-                log.warn(LogMessageConstants.AUTH_ENABLED_DEFAULT_PASSWORD_WARN, adminUsername);
-            } else {
-                log.info(LogMessageConstants.AUTH_ENABLED_IN_MEMORY_HASH, adminUsername);
-            }
+        this.adminUsername = credentialsManager.getAdminUsername();
+        String plainPassword = credentialsManager.consumeAdminPassword();
+        if (!StringUtils.hasText(plainPassword)) {
+            throw new IllegalStateException(
+                    ExceptionMessageConstants.INIT_CREDENTIALS_PASSWORD_MISSING_PREFIX
+                            + credentialsManager.getCredentialsFilePath()
+            );
         }
+
+        byte[] salt = randomBytes(SALT_BYTES);
+        this.pbkdf2Iterations = DEFAULT_PBKDF2_ITERATIONS;
+        this.passwordSalt = salt;
+        this.passwordHash = deriveKey(plainPassword.toCharArray(), salt, DEFAULT_PBKDF2_ITERATIONS);
+        this.enabled = true;
+        log.info(
+                LogMessageConstants.AUTH_ENABLED_IN_MEMORY_HASH,
+                adminUsername,
+                credentialsManager.getCredentialsFilePath()
+        );
     }
 
     public boolean isEnabled() {
@@ -176,27 +167,6 @@ public class AdminAuthService {
         return constantTimeEquals(session.csrfToken(), providedToken.trim());
     }
 
-    public static String hashPassword(String plainPassword) {
-        return hashPassword(plainPassword, DEFAULT_PBKDF2_ITERATIONS);
-    }
-
-    public static String hashPassword(String plainPassword, int iterations) {
-        if (!StringUtils.hasText(plainPassword)) {
-            throw new IllegalArgumentException(ExceptionMessageConstants.AUTH_PASSWORD_BLANK);
-        }
-        if (iterations < MIN_PBKDF2_ITERATIONS) {
-            throw new IllegalArgumentException(
-                    ExceptionMessageConstants.AUTH_PBKDF2_ITERATIONS_MIN_PREFIX + MIN_PBKDF2_ITERATIONS);
-        }
-        byte[] salt = new byte[SALT_BYTES];
-        new SecureRandom().nextBytes(salt);
-        byte[] derived = deriveKey(plainPassword.toCharArray(), salt, iterations);
-        Base64.Encoder encoder = Base64.getEncoder();
-        return HASH_PREFIX + SecurityConstants.PBKDF2_DELIMITER + iterations
-                + SecurityConstants.PBKDF2_DELIMITER + encoder.encodeToString(salt)
-                + SecurityConstants.PBKDF2_DELIMITER + encoder.encodeToString(derived);
-    }
-
     private AdminSession createSession(String username) {
         Instant now = Instant.now();
         purgeExpiredSessions(now);
@@ -260,38 +230,12 @@ public class AdminAuthService {
         }
     }
 
-    private static ParsedHash parseHash(String encoded) {
-        String[] parts = encoded.split(SecurityConstants.PBKDF2_SPLIT_REGEX);
-        if (parts.length != 4 || !HASH_PREFIX.equals(parts[0])) {
-            throw new IllegalArgumentException(ExceptionMessageConstants.AUTH_INVALID_HASH_FORMAT);
-        }
-        int iterations;
-        try {
-            iterations = Integer.parseInt(parts[1]);
-        } catch (NumberFormatException ex) {
-            throw new IllegalArgumentException(ExceptionMessageConstants.AUTH_INVALID_HASH_ITERATIONS, ex);
-        }
-        if (iterations < MIN_PBKDF2_ITERATIONS) {
-            throw new IllegalArgumentException(
-                    ExceptionMessageConstants.AUTH_HASH_ITERATIONS_MIN_PREFIX + MIN_PBKDF2_ITERATIONS);
-        }
-        Base64.Decoder decoder = Base64.getDecoder();
-        byte[] salt = decoder.decode(parts[2]);
-        byte[] hash = decoder.decode(parts[3]);
-        if (salt.length < 8 || hash.length < 16) {
-            throw new IllegalArgumentException(ExceptionMessageConstants.AUTH_INVALID_SALT_OR_HASH_LEN);
-        }
-        return new ParsedHash(iterations, salt, hash);
-    }
-
     private static boolean constantTimeEquals(String a, String b) {
         return MessageDigest.isEqual(
                 a.getBytes(StandardCharsets.UTF_8),
                 b.getBytes(StandardCharsets.UTF_8)
         );
     }
-
-    private record ParsedHash(int iterations, byte[] salt, byte[] hash) {}
 
     public record AdminSession(
             String id,

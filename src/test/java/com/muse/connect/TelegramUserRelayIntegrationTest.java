@@ -2,7 +2,7 @@ package com.muse.connect;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.muse.connect.config.AuthProperties;
+import com.muse.connect.TestCredentialsHelper.Credentials;
 import com.muse.connect.config.RelayAuthFilter;
 import com.muse.connect.constant.TelegramRelayConstants;
 import com.muse.connect.model.ApiKeyScope;
@@ -10,6 +10,7 @@ import com.muse.connect.model.AuthMode;
 import com.muse.connect.model.ConnectorConfig;
 import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
+import com.muse.connect.security.BootstrapCredentialsManager;
 import com.muse.connect.service.ApiKeyService;
 import com.muse.connect.service.ApiKeyService.CreateApiKeyRequest;
 import com.muse.connect.service.ApiKeyService.IssuedApiKey;
@@ -69,6 +70,9 @@ class TelegramUserRelayIntegrationTest {
 
     @Autowired
     private ApiKeyService apiKeyService;
+
+    @Autowired
+    private BootstrapCredentialsManager credentialsManager;
 
     @BeforeAll
     static void startMockBridge() throws IOException {
@@ -381,9 +385,10 @@ class TelegramUserRelayIntegrationTest {
     }
 
     private AdminAuthContext loginAsAdmin() throws Exception {
+        Credentials creds = TestCredentialsHelper.read(credentialsManager);
         MvcResult loginResult = mockMvc.perform(post("/login")
-                        .param("username", "admin")
-                        .param("password", AuthProperties.DEFAULT_PASSWORD))
+                        .param("username", creds.username())
+                        .param("password", creds.password()))
                 .andExpect(status().is3xxRedirection())
                 .andReturn();
         String setCookie = loginResult.getResponse().getHeader(HttpHeaders.SET_COOKIE);

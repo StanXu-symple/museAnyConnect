@@ -1,13 +1,14 @@
 package com.muse.connect;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.muse.connect.config.AuthProperties;
+import com.muse.connect.TestCredentialsHelper.Credentials;
 import com.muse.connect.config.RelayAuthFilter;
 import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.model.AuthMode;
 import com.muse.connect.model.ConnectorConfig;
 import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
+import com.muse.connect.security.BootstrapCredentialsManager;
 import com.muse.connect.service.ApiKeyService;
 import com.muse.connect.service.ApiKeyService.CreateApiKeyRequest;
 import com.muse.connect.service.ApiKeyService.IssuedApiKey;
@@ -63,6 +64,9 @@ class WebAndRelayIntegrationTest {
 
     @Autowired
     private ApiKeyService apiKeyService;
+
+    @Autowired
+    private BootstrapCredentialsManager credentialsManager;
 
     @BeforeAll
     static void startMockUpstream() throws IOException {
@@ -137,10 +141,11 @@ class WebAndRelayIntegrationTest {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/")).andExpect(status().is3xxRedirection()).andExpect(redirectedUrl("/login"));
 
-        // 1. 管理员登录获取会话与 CSRF 令牌，用于管理面接口（创建/删除连接器）
+        // 1. 管理员使用 data/init/credentials.properties 中自动生成的密码登录获取会话与 CSRF 令牌
+        Credentials creds = TestCredentialsHelper.read(credentialsManager);
         MvcResult loginResult = mockMvc.perform(post("/login")
-                        .param("username", "admin")
-                        .param("password", AuthProperties.DEFAULT_PASSWORD))
+                        .param("username", creds.username())
+                        .param("password", creds.password()))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/"))
                 .andReturn();

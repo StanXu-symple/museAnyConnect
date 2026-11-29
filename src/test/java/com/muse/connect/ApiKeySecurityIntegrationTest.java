@@ -1,5 +1,6 @@
 package com.muse.connect;
 
+import com.muse.connect.TestCredentialsHelper.Credentials;
 import com.muse.connect.config.RelayAuthFilter;
 import com.muse.connect.constant.SecurityConstants;
 import com.muse.connect.model.ApiKeyScope;
@@ -9,6 +10,7 @@ import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
 import com.muse.connect.security.ApiRoutePolicy;
 import com.muse.connect.security.ApiRoutePolicy.RouteRequirement;
+import com.muse.connect.security.BootstrapCredentialsManager;
 import com.muse.connect.service.ApiKeyService;
 import com.muse.connect.service.ApiKeyService.CreateApiKeyRequest;
 import com.muse.connect.service.ApiKeyService.IssuedApiKey;
@@ -46,9 +48,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
+        "muse.data.init-dir=./target/test-data/init-sec-test",
         "muse.auth.username=secadmin",
-        "muse.auth.password=SecAdmin!2026",
-        "muse.relay.api-key=",
         "muse.security.rate-limit-rpm=60",
         "muse.security.rate-limit-burst=10",
         "muse.security.max-failed-attempts=3",
@@ -70,6 +71,9 @@ class ApiKeySecurityIntegrationTest {
 
     @Autowired
     private ApiRoutePolicy apiRoutePolicy;
+
+    @Autowired
+    private BootstrapCredentialsManager credentialsManager;
 
     @Test
     void scansApiAccessAnnotationsAcrossAllControllersWithDefaultDeny() {
@@ -278,9 +282,10 @@ class ApiKeySecurityIntegrationTest {
                     .andExpect(status().isTooManyRequests());
 
             // 管理员登录锁定与 API 锁定独立，同一 IP 管理员仍可登录排障
+            Credentials creds = TestCredentialsHelper.read(credentialsManager);
             mockMvc.perform(post("/login").with(r -> { r.setRemoteAddr(attackerIp); return r; })
-                            .param("username", "secadmin")
-                            .param("password", "SecAdmin!2026"))
+                            .param("username", creds.username())
+                            .param("password", creds.password()))
                     .andExpect(status().is3xxRedirection());
 
             // 11. 平滑轮换：签发新密钥，旧密钥在宽限期内仍可用，新密钥立即可用
@@ -332,10 +337,11 @@ class ApiKeySecurityIntegrationTest {
     }
 
     private AdminCtx loginAdmin() throws Exception {
+        Credentials creds = TestCredentialsHelper.read(credentialsManager);
         MvcResult loginResult = mockMvc.perform(post("/login")
                         .with(r -> { r.setRemoteAddr("198.51.100.2"); return r; })
-                        .param("username", "secadmin")
-                        .param("password", "SecAdmin!2026"))
+                        .param("username", creds.username())
+                        .param("password", creds.password()))
                 .andExpect(status().is3xxRedirection())
                 .andReturn();
         String setCookie = loginResult.getResponse().getHeader(HttpHeaders.SET_COOKIE);

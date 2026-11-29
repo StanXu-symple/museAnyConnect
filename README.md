@@ -64,6 +64,8 @@ museAnyConnect/
 2. **统一数据卷目录结构**（容器内默认挂载 `/data`，本地默认 `./data`）：
    ```text
    data/
+   ├── init/
+   │   └── credentials.properties   # 首次启动自动生成的管理员密码与初始中转 API Key（0600 权限，重启自动复用）
    ├── sqlite/
    │   └── muse-connect.db          # SQLite 单文件数据库（WAL 模式）
    └── logs/
@@ -110,18 +112,16 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
 | 配置项 | 环境变量 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `server.port` | `SERVER_PORT` | `8080` | HTTP 服务端口 |
-| `muse.data.dir` | `MUSE_DATA_DIR` | `./data`（Docker 内为 `/data`） | 持久化数据根目录（自动创建 `sqlite/` 与 `logs/` 子目录） |
+| `muse.data.dir` | `MUSE_DATA_DIR` | `./data`（Docker 内为 `/data`） | 持久化数据根目录（自动创建 `init/`、`sqlite/` 与 `logs/` 子目录） |
+| `muse.data.init-dir` | `MUSE_INIT_DIR` | `${MUSE_DATA_DIR}/init` | 初始化凭据目录；首次启动自动生成 `credentials.properties`（含随机强密码与初始中转 API Key），重启自动复用 |
 | `muse.data.sqlite-dir` | `MUSE_SQLITE_DIR` | `${MUSE_DATA_DIR}/sqlite` | SQLite 数据库文件目录 |
 | `muse.data.log-dir` | `MUSE_LOG_DIR` | `${MUSE_DATA_DIR}/logs` | 应用滚动日志文件目录 |
 | `spring.datasource.url` | `MUSE_SQLITE_URL` | `jdbc:sqlite:${muse.data.sqlite-dir}/muse-connect.db?...` | 可选：自定义完整 SQLite JDBC 连接串 |
-| `muse.auth.username` | `MUSE_ADMIN_USERNAME` | `admin` | 控制台初始管理员账号 |
-| `muse.auth.password` | `MUSE_ADMIN_PASSWORD` | `123456`（兜底默认值） | 控制台初始管理员密码（未配置或留空时兜底为 `123456`；启动时自动用 PBKDF2-HMAC-SHA256 哈希并清除内存明文） |
-| `muse.auth.password-hash` | `MUSE_ADMIN_PASSWORD_HASH` | `""` | 可选：直接注入预计算的 PBKDF2 哈希（`pbkdf2$<iter>$<saltB64>$<hashB64>`），优先级高于明文密码 |
+| `muse.auth.username` | `MUSE_ADMIN_USERNAME` | `admin` | 首次生成 `credentials.properties` 时的默认管理员账号（密码与初始 API Key 不再支持硬编码或环境变量注入） |
 | `muse.auth.session-ttl-minutes` | `MUSE_AUTH_SESSION_TTL_MINUTES` | `720` | 管理员登录会话有效期（分钟，默认 12 小时） |
 | `muse.auth.max-failed-attempts` | `MUSE_AUTH_MAX_FAILED_ATTEMPTS` | `5` | 单个 IP 连续登录失败触发锁定的阈值 |
 | `muse.auth.lockout-minutes` | `MUSE_AUTH_LOCKOUT_MINUTES` | `15` | 触发防爆破锁定后的冷却时间（分钟） |
 | `muse.auth.allow-raw-export` | `MUSE_ALLOW_RAW_EXPORT` | `true` | 是否允许导出含明文凭据的连接器 JSON（生产可设为 `false` 禁用） |
-| `muse.relay.api-key` | `MUSE_RELAY_API_KEY` | `""`（默认关闭） | 可选：环境变量引导 API Key（默认留空，已取消 `123456789` 弱默认回退；仅允许访问中转/只读数据面，禁止访问连接器管理与明文导出接口；推荐在控制台 `/api-keys` 签发托管密钥） |
 | `muse.security.allowed-cidrs` | `MUSE_API_ALLOWED_CIDRS` | `""` | 可选：全局 API 来源 IP / CIDR 白名单（逗号分隔，支持 IPv4/IPv6，如 `127.0.0.1/32,100.64.0.0/10`） |
 | `muse.security.trusted-proxies` | `MUSE_TRUSTED_PROXIES` | `""` | 可选：受信任反向代理 IP / CIDR 列表；仅直连对端命中时才解析 `X-Forwarded-For` / `X-Forwarded-Proto`，防止伪造转发头绕过限流与白名单 |
 | `muse.security.rate-limit-rpm` | `MUSE_API_RATE_LIMIT_RPM` | `120` | API 密钥默认每分钟请求上限（RPM，基于 JVM 有界令牌桶） |
@@ -141,9 +141,10 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
   - `ApiRoutePolicy` 在启动期自动扫描 Spring MVC 的 `RequestMappingHandlerMapping` 与 `@ApiAccess` 注解（方法级优先于类级），并按 `PathPattern.SPECIFICITY_COMPARATOR` 排序，确保字面量管理路由严格优先于模板路径。
   - Web 控制台（`/`、`/connectors/**`、`/api-keys/**`、`/playground`、`/ai-docs`）以及未标注数据面 `@ApiAccess` 或显式标注 `@ApiAccess(adminOnly = true)` 的管理类 API（`GET /api/connectors/export`、`POST /api/connectors`、`POST /api/connectors/import`、`POST /api/connectors/{id}/toggle`、`DELETE /api/connectors/{id}`、`/api/connectors/telegram/auth/**` 等）**仅允许管理员会话 Cookie + CSRF Token 访问，所有 API Key 一律返回 `403`**。
   - 标注了数据面 `@ApiAccess(scope = ..., profileIdParam = ...)` 的中转与只读接口（`/api/relay/**`、`/api/ai/**`、只读 `GET /api/connectors`、`GET /api/connectors/{id}`、`POST /api/connectors/{id}/test`、`GET /api/stats`）通过控制台 `/api-keys` 签发的托管 API Key（格式 `mk_<id>_<secret>`）鉴权，支持细粒度 **Scope**（`relay:x`、`relay:telegram`、`relay:ssh`、`connectors:read`、`ai:docs`）、**连接器 Profile 级绑定**、**单密钥/全局 IP CIDR 白名单**、**过期时间**、**平滑轮换（双密钥宽限期）**与**即时吊销**。
-- **纵深防护与防伪造 IP**：
-  - 管理员密码采用 PBKDF2-HMAC-SHA256 慢哈希，托管 API Key 仅在 SQLite 存储随机盐 + SHA-256 摘要（明文仅签发/轮换时展示一次）；
-  - 取消 `123456789` 弱默认回退密钥；
+- **零硬编码凭据与数据卷自动初始化**：
+  - 彻底移除 `123456` / `123456789` 等硬编码弱默认凭据，也不再通过环境变量写入明文密码或 API Key；
+  - 首次启动时由程序自动生成高熵随机管理员密码（24 位）与初始中转 API Key（`mk_init_...`），持久化至数据卷 `data/init/credentials.properties`（POSIX 权限 `0600`，且不输出明文到日志文件）；重启时自动读取并复用该文件；
+  - 管理员密码在启动期读取后立即在内存派生为 PBKDF2-HMAC-SHA256 摘要并清除明文；托管 API Key 仅在 SQLite 存储随机盐 + SHA-256 摘要（明文仅签发/轮换时展示一次）；
   - 内置独立分桶的按 IP 防爆破锁定（`/login` 与 `/api/**` 独立计数）与纯 JDK 有界内存令牌桶限流（返回 `429` 与 `Retry-After` / `X-RateLimit-*`）；
   - 关闭框架自动信任 `X-Forwarded-*`（`server.forward-headers-strategy: none`），仅在直连对端命中 `MUSE_TRUSTED_PROXIES` 时才采信转发头；
   - Cookie 强制 `HttpOnly` + `SameSite=Lax`（HTTPS 或受信任代理 `X-Forwarded-Proto: https` 下自动开启 `Secure`），所有 Web 变更表单与管理员写操作 API 强制校验 CSRF Token。
@@ -166,18 +167,16 @@ docker run -d \
   --name muse-any-connect \
   -p 8080:8080 \
   -v ~/museAnyConnect/data:/data \
-  -e MUSE_ADMIN_USERNAME="admin" \
-  -e MUSE_ADMIN_PASSWORD="change-me-strong-password" \
-  -e MUSE_RELAY_API_KEY="your-secret-key" \
   --restart unless-stopped \
   ghcr.io/stanxu-symple/museanyconnect:latest
 ```
 
-挂载 `/data` 后，宿主机 `./data` 目录会自动生成：
-- `./data/sqlite/muse-connect.db`（连接器配置持久化，容器升级/重启后自动保留）
-- `./data/logs/muse-any-connect.log`（滚动运行日志）
+挂载 `/data` 后，宿主机 `~/museAnyConnect/data` 目录会自动生成：
+- `~/museAnyConnect/data/init/credentials.properties`（首次启动自动生成的管理员密码与初始中转 API Key，执行 `cat ~/museAnyConnect/data/init/credentials.properties` 即可查看）
+- `~/museAnyConnect/data/sqlite/muse-connect.db`（连接器与托管 API Key 哈希持久化，容器升级/重启后自动保留）
+- `~/museAnyConnect/data/logs/muse-any-connect.log`（滚动运行日志）
 
-> **自动权限适配**：容器入口脚本会在启动时自动创建 `/data/sqlite` 与 `/data/logs` 并修正挂载目录属主为非 root 用户 `muse`（UID `10001`），随后自动降权以 `muse` 身份同时启动内置 `tg-user-bridge` 与 Java 主进程，Linux 宿主机直接挂载本地目录也无需手动 `chown`。
+> **自动权限适配**：容器入口脚本会在启动时自动创建 `/data/init`（`0700`）、`/data/sqlite` 与 `/data/logs` 并修正挂载目录属主为非 root 用户 `muse`（UID `10001`），随后自动降权以 `muse` 身份同时启动内置 `tg-user-bridge` 与 Java 主进程，Linux 宿主机直接挂载本地目录也无需手动 `chown`。
 
 #### 方式二：Docker Compose 部署
 
@@ -186,14 +185,16 @@ docker run -d \
 ```bash
 docker compose pull
 docker compose up -d
+# 查看首次自动生成的管理员登录密码与初始中转 API Key
+cat ./data/init/credentials.properties
 ```
 
-如需自定义管理员密码或 API Key，可在同目录创建 `.env` 文件后执行 `docker compose up -d`：
+如需配置可信反代、全局 IP 白名单或限流阈值，可在同目录创建 `.env` 文件后执行 `docker compose up -d`：
 
 ```env
-MUSE_ADMIN_USERNAME=admin
-MUSE_ADMIN_PASSWORD=change-me-strong-password
-MUSE_RELAY_API_KEY=your-secret-key
+MUSE_TRUSTED_PROXIES=127.0.0.1/32,172.16.0.0/12
+MUSE_API_ALLOWED_CIDRS=127.0.0.1/32,100.64.0.0/10
+MUSE_API_RATE_LIMIT_RPM=120
 ```
 
 > **提示（首次拉取权限）**：GHCR 首次由 Actions 推送生成的包默认可能是私有状态。如需免登录直接 `docker pull`，请打开 GitHub 仓库右侧 **Packages** → 点击 `museanyconnect` → **Package settings** → **Change visibility** 设为 **Public**；若保持私有，需先用带 `read:packages` 权限的 PAT 执行 `echo "<PAT>" | docker login ghcr.io -u StanXu-symple --password-stdin`。
@@ -400,6 +401,6 @@ public class MyController {
 
 ## 6. 安全提示
 
-1. 生产环境或公网部署时，务必同时设置 `MUSE_ADMIN_USERNAME` + `MUSE_ADMIN_PASSWORD`（或 `MUSE_ADMIN_PASSWORD_HASH`）与 `MUSE_RELAY_API_KEY`，并配合 HTTPS / 内网网关（如 Tailscale、Nginx TLS）使用。
+1. 首次启动后请妥善保管挂载数据卷中的 `data/init/credentials.properties`（仅宿主机管理员可读），公网部署时配合 HTTPS / 内网网关（如 Tailscale、Nginx TLS + `MUSE_TRUSTED_PROXIES`）使用，并推荐在控制台 `/api-keys` 按业务签发最小权限托管密钥。
 2. 建议为 SSH 连接配置最小权限专用系统账号，并利用 `allowedCommandPrefixes` 限制可执行命令范围。
 3. 控制台界面与普通查询接口默认脱敏密钥（`****`）；如需彻底禁止导出明文凭据，可将环境变量 `MUSE_ALLOW_RAW_EXPORT` 设为 `false`。

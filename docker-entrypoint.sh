@@ -2,18 +2,21 @@
 set -e
 
 DATA_DIR="${MUSE_DATA_DIR:-/data}"
+INIT_DIR="${MUSE_INIT_DIR:-${DATA_DIR}/init}"
 SQLITE_DIR="${MUSE_SQLITE_DIR:-${DATA_DIR}/sqlite}"
 LOG_DIR="${MUSE_LOG_DIR:-${DATA_DIR}/logs}"
 
 # 若以 root 启动，先修正挂载数据卷权限再降权为非 root 用户 muse (UID 10001) 重新执行本脚本
 if [ "$(id -u)" = "0" ]; then
-    mkdir -p "$DATA_DIR" "$SQLITE_DIR" "$LOG_DIR"
-    chown -R 10001:10001 "$DATA_DIR" "$SQLITE_DIR" "$LOG_DIR"
+    mkdir -p "$DATA_DIR" "$INIT_DIR" "$SQLITE_DIR" "$LOG_DIR"
+    chmod 700 "$INIT_DIR"
+    chown -R 10001:10001 "$DATA_DIR" "$INIT_DIR" "$SQLITE_DIR" "$LOG_DIR"
     export HOME=/app
     exec setpriv --reuid=10001 --regid=10001 --clear-groups /app/docker-entrypoint.sh "$@"
 fi
 
-mkdir -p "$SQLITE_DIR" "$LOG_DIR"
+mkdir -p "$INIT_DIR" "$SQLITE_DIR" "$LOG_DIR"
+chmod 700 "$INIT_DIR" 2>/dev/null || true
 
 # 同步主服务与内置侧车的共享鉴权令牌，避免单边配置导致鉴权不一致
 if [ -z "${TG_BRIDGE_TOKEN:-}" ] && [ -n "${MUSE_TELEGRAM_BRIDGE_TOKEN:-}" ]; then

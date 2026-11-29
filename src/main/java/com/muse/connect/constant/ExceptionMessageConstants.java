@@ -70,6 +70,11 @@ public final class ExceptionMessageConstants {
     public static final String API_KEY_CANNOT_ROTATE_REVOKED = "已吊销的 API 密钥无法直接轮换，请新建密钥";
     /** API Key ID 分配失败异常 */
     public static final String API_KEY_ID_ALLOCATION_FAILED = "Failed to allocate unique API key ID";
+    /** 初始化凭据目录或文件读写失败前缀 */
+    public static final String INIT_CREDENTIALS_IO_FAILED_PREFIX = "Failed to initialize or read bootstrap credentials file: ";
+    /** 已有初始化凭据文件缺少管理员密码提示前缀 */
+    public static final String INIT_CREDENTIALS_PASSWORD_MISSING_PREFIX =
+            "Bootstrap credentials file is missing non-blank admin.password: ";
     /** 密码为空异常 */
     public static final String AUTH_PASSWORD_BLANK = "Password must not be blank";
     /** PBKDF2 迭代次数下限提示前缀 */

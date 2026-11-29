@@ -21,12 +21,21 @@ public final class StorageConstants {
     public static final String PREFIX_MUSE_SECURITY = "muse.security";
     /** 数据根目录属性键 */
     public static final String PROP_DATA_DIR = "muse.data.dir";
+    /** 初始化凭据目录属性键 */
+    public static final String PROP_INIT_DIR = "muse.data.init-dir";
     /** SQLite 目录属性键 */
     public static final String PROP_SQLITE_DIR = "muse.data.sqlite-dir";
     /** 日志目录属性键 */
     public static final String PROP_LOG_DIR = "muse.data.log-dir";
     /** Spring 数据源 URL 属性键 */
     public static final String PROP_DATASOURCE_URL = "spring.datasource.url";
+
+    /** 默认数据根目录路径 */
+    public static final String DEFAULT_DATA_DIR = "./data";
+    /** 初始化目录子目录名 */
+    public static final String INIT_SUBDIR = "init";
+    /** 初始化凭据配置文件名 */
+    public static final String INIT_CREDENTIALS_FILENAME = "credentials.properties";
 
     // =========================================================================
     // 2. SQLite JDBC URL 解析常量

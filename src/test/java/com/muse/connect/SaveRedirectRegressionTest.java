@@ -1,6 +1,7 @@
 package com.muse.connect;
 
-import com.muse.connect.config.AuthProperties;
+import com.muse.connect.TestCredentialsHelper.Credentials;
+import com.muse.connect.security.BootstrapCredentialsManager;
 import com.muse.connect.service.ConnectorService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,15 +31,19 @@ class SaveRedirectRegressionTest {
     @Autowired
     private ConnectorService connectorService;
 
+    @Autowired
+    private BootstrapCredentialsManager credentialsManager;
+
     @Test
     void saveConnectorRedirectHasNoJsessionIdAndRendersDashboardCleanly() throws Exception {
         HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
         String base = "http://127.0.0.1:" + port;
         String testId = "x-save-redirect-test";
+        Credentials creds = TestCredentialsHelper.read(credentialsManager);
 
         try {
-            // 1. 登录获取管理员会话 Cookie
-            String loginBody = "username=admin&password=" + AuthProperties.DEFAULT_PASSWORD;
+            // 1. 使用初始化配置文件自动生成的管理员凭据登录获取会话 Cookie
+            String loginBody = "username=" + enc(creds.username()) + "&password=" + enc(creds.password());
             HttpResponse<String> loginResp = client.send(
                     HttpRequest.newBuilder(URI.create(base + "/login"))
                             .header("Content-Type", "application/x-www-form-urlencoded")

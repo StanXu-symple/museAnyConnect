@@ -5,14 +5,14 @@ import com.muse.connect.constant.SecurityConstants;
 import com.muse.connect.constant.StorageConstants;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+/**
+ * 管理员登录会话与防爆破配置属性。
+ * 密码不再通过硬编码默认值或环境变量注入，而是由 {@code BootstrapCredentialsManager} 自动生成并持久化在数据卷初始化目录。
+ */
 @ConfigurationProperties(prefix = StorageConstants.PREFIX_MUSE_AUTH)
 public class AuthProperties {
 
-    public static final String DEFAULT_PASSWORD = SecurityConstants.DEFAULT_ADMIN_PASSWORD;
-
     private String username = SecurityConstants.DEFAULT_ADMIN_USERNAME;
-    private String password = DEFAULT_PASSWORD;
-    private String passwordHash = RouteConstants.EMPTY;
     private int sessionTtlMinutes = 720;
     private int maxFailedAttempts = 5;
     private int lockoutMinutes = 15;
@@ -25,26 +25,6 @@ public class AuthProperties {
 
     public void setUsername(String username) {
         this.username = username == null ? RouteConstants.EMPTY : username.trim();
-    }
-
-    public String getPassword() {
-        return password;
-    }
-
-    public void setPassword(String password) {
-        this.password = password == null ? RouteConstants.EMPTY : password;
-    }
-
-    public void clearPassword() {
-        this.password = RouteConstants.EMPTY;
-    }
-
-    public String getPasswordHash() {
-        return passwordHash;
-    }
-
-    public void setPasswordHash(String passwordHash) {
-        this.passwordHash = passwordHash == null ? RouteConstants.EMPTY : passwordHash.trim();
     }
 
     public int getSessionTtlMinutes() {

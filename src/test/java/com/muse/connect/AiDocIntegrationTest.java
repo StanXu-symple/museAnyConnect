@@ -1,14 +1,15 @@
 package com.muse.connect;
 
+import com.muse.connect.TestCredentialsHelper.Credentials;
 import com.muse.connect.aidoc.AiDocMeta;
 import com.muse.connect.aidoc.AiDocScanner;
 import com.muse.connect.aidoc.AiEndpointDescriptor;
-import com.muse.connect.config.AuthProperties;
 import com.muse.connect.config.RelayAuthFilter;
 import com.muse.connect.model.AuthMode;
 import com.muse.connect.model.ConnectorConfig;
 import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
+import com.muse.connect.security.BootstrapCredentialsManager;
 import com.muse.connect.service.ConnectorService;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
@@ -34,10 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@TestPropertySource(properties = "muse.relay.api-key=ai-doc-secret-api-key")
 class AiDocIntegrationTest {
-
-    private static final String TEST_API_KEY = "ai-doc-secret-api-key";
 
     @Autowired
     private MockMvc mockMvc;
@@ -48,8 +46,13 @@ class AiDocIntegrationTest {
     @Autowired
     private ConnectorService connectorService;
 
+    @Autowired
+    private BootstrapCredentialsManager credentialsManager;
+
     @Test
     void scansAnnotatedEndpointsAndGeneratesDynamicMaskedLlmsTxt() throws Exception {
+        Credentials creds = TestCredentialsHelper.read(credentialsManager);
+        String testApiKey = creds.apiKey();
         // 1. 扫描器自动发现标注注解的端点，并通过反射提取请求体 Record 字段
         List<AiEndpointDescriptor> endpoints = aiDocScanner.getEndpoints();
         assertThat(endpoints).isNotEmpty();
@@ -101,7 +104,7 @@ class AiDocIntegrationTest {
         try {
             // 4. 完整 llms.txt 包含实时已启用的配置、约束信息、curl 中的真实 profileId，且不泄露任何敏感密钥
             mockMvc.perform(get("/api/ai/llms.txt")
-                            .header(RelayAuthFilter.HEADER_NAME, TEST_API_KEY))
+                            .header(RelayAuthFilter.HEADER_NAME, testApiKey))
                     .andExpect(status().isOk())
                     .andExpect(content().contentTypeCompatibleWith("text/markdown"))
                     .andExpect(content().string(containsString("MuseAnyConnect — AI API Guide (llms.txt)")))
@@ -112,12 +115,12 @@ class AiDocIntegrationTest {
                     .andExpect(content().string(not(containsString("x-disabled-demo"))))
                     .andExpect(content().string(not(containsString("ultra-secret-ssh-pass"))))
                     .andExpect(content().string(not(containsString("ultra-secret-x-token"))))
-                    .andExpect(content().string(not(containsString(TEST_API_KEY))));
+                    .andExpect(content().string(not(containsString(testApiKey))));
 
             // 5. onlyActive=true 会过滤掉没有已启用配置的连接器分组
             mockMvc.perform(get("/api/ai/llms.txt")
                             .param("onlyActive", "true")
-                            .header(RelayAuthFilter.HEADER_NAME, TEST_API_KEY))
+                            .header(RelayAuthFilter.HEADER_NAME, testApiKey))
                     .andExpect(status().isOk())
                     .andExpect(content().string(containsString("SSH Server Relay")))
                     .andExpect(content().string(containsString("Connector Discovery & Health")))
@@ -127,7 +130,7 @@ class AiDocIntegrationTest {
             // 6. 结构化 JSON 目录返回当前活跃连接器与反射出的接口端点
             mockMvc.perform(get("/api/ai/catalog")
                             .param("onlyActive", "true")
-                            .header(RelayAuthFilter.HEADER_NAME, TEST_API_KEY))
+                            .header(RelayAuthFilter.HEADER_NAME, testApiKey))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.service").value("MuseAnyConnect"))
                     .andExpect(jsonPath("$.authHeader").value("X-Muse-Key"))
@@ -136,8 +139,8 @@ class AiDocIntegrationTest {
 
             // 7. 已认证管理员可访问 /ai-docs 控制台页面
             MvcResult loginResult = mockMvc.perform(post("/login")
-                            .param("username", "admin")
-                            .param("password", AuthProperties.DEFAULT_PASSWORD))
+                            .param("username", creds.username())
+                            .param("password", creds.password()))
                     .andExpect(status().is3xxRedirection())
                     .andReturn();
             String setCookie = loginResult.getResponse().getHeader(HttpHeaders.SET_COOKIE);
