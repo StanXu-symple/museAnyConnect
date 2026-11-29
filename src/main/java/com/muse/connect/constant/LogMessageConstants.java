@@ -13,12 +13,12 @@ public final class LogMessageConstants {
     /** 管理员登录认证启用（内存派生 PBKDF2 模式） */
     public static final String AUTH_ENABLED_IN_MEMORY_HASH =
             "Admin login authentication ENABLED for user '{}' (loaded from {} and hashed in memory via PBKDF2-HMAC-SHA256).";
-    /** 首次启动自动生成初始化凭据文件提示 */
+    /** 首次启动自动生成管理员初始化凭据文件提示 */
     public static final String INIT_CREDENTIALS_GENERATED_INFO =
-            "Generated initial random admin password and bootstrap API key at '{}'. Inspect this file inside your mounted data volume to sign in.";
+            "Generated initial random admin password at '{}'. Inspect this file inside your mounted data volume to sign in, then issue API keys via /api-keys.";
     /** 启动时加载已有初始化凭据文件提示 */
     public static final String INIT_CREDENTIALS_LOADED_INFO =
-            "Loaded persisted bootstrap credentials from '{}'.";
+            "Loaded persisted admin bootstrap credentials from '{}'.";
     /** 首次启动自动生成配置主加密密钥提示 */
     public static final String MASTER_KEY_GENERATED_INFO =
             "Generated AES-256-GCM connector config master key at '{}' (0600). Back up this file together with SQLite volume.";
@@ -34,12 +34,9 @@ public final class LogMessageConstants {
     /** API 鉴权失败过多触发 IP 临时锁定 */
     public static final String API_AUTH_IP_LOCKED_WARN =
             "API authentication temporarily locked for IP '{}' after {} failed attempts.";
-    /** 启用初始化引导 API Key 提示 */
-    public static final String API_BOOTSTRAP_KEY_INFO =
-            "Bootstrap API key from '{}' is active (restricted to data-plane scopes only; admin management endpoints are blocked). You can also issue scoped keys via /api-keys.";
-    /** 未启用初始化引导 API Key 提示 */
-    public static final String API_BOOTSTRAP_KEY_DISABLED_INFO =
-            "Bootstrap API key is empty in '{}'; API machine access uses managed keys from /api-keys (loaded {} active key(s)).";
+    /** 托管 API Key 加载完成提示 */
+    public static final String API_KEYS_LOADED_INFO =
+            "Loaded {} active managed API key(s) from SQLite.";
     /** API 密钥签发日志 */
     public static final String API_KEY_CREATED_INFO =
             "Issued new API key '{}' (prefix={}, scopes={}, profiles={}, ttlDays={}).";

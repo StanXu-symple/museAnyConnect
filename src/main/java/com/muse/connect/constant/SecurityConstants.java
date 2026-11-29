@@ -15,10 +15,6 @@ public final class SecurityConstants {
     public static final String INIT_PROP_ADMIN_USERNAME = "admin.username";
     /** 初始化凭据配置文件键名：管理员密码 */
     public static final String INIT_PROP_ADMIN_PASSWORD = "admin.password";
-    /** 初始化凭据配置文件键名：初始中转 API Key */
-    public static final String INIT_PROP_RELAY_API_KEY = "relay.api-key";
-    /** 初始化生成的引导 API Key 前缀 */
-    public static final String INIT_API_KEY_PREFIX = "mk_init_";
     /** 初始化目录 POSIX 权限（仅属主可读写进入） */
     public static final String POSIX_PERM_DIR_OWNER_ONLY = "rwx------";
     /** 初始化凭据文件 POSIX 权限（仅属主可读写） */
@@ -38,11 +34,10 @@ public final class SecurityConstants {
             """;
     /** 初始化凭据配置文件中文头部说明 */
     public static final String INIT_CREDENTIALS_HEADER = """
-            # MuseAnyConnect 初始化凭据文件（保存在持久化数据卷 data/init 目录下）
-            # 首次启动时由程序自动生成高熵随机管理员密码与初始中转 API Key；重启时自动复用本文件。
-            # 如需修改密码或初始 API Key，请编辑本文件后重启服务；删除本文件并在重启后将自动重新生成。
-            # 说明：relay.api-key 仅具备数据面中转与只读发现权限，无法访问连接器管理与明文导出接口；
-            #       建议登录后前往 /api-keys 页面签发最小权限托管密钥，迁移完成后可将 relay.api-key 留空并重启。
+            # MuseAnyConnect 管理员初始化凭据文件（保存在持久化数据卷 data/init 目录下）
+            # 首次启动时由程序自动生成高熵随机管理员密码；重启时自动复用本文件。
+            # 如需重置密码，请直接修改本文件后重启服务，或删除本文件由程序重启时重新生成。
+            # 说明：所有机器中转 API Key 均需登录控制台后前往 /api-keys 页面按最小权限手动签发，程序不再自动生成默认 API Key。
             """;
 
     /** 机器 API 鉴权请求头名称 */
@@ -103,10 +98,6 @@ public final class SecurityConstants {
     public static final String API_KEY_DELIMITER = "_";
     /** 托管 API 密钥 ID 字母表（小写字母与数字） */
     public static final String API_KEY_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
-    /** 初始化引导密钥虚拟 ID */
-    public static final String BOOTSTRAP_KEY_ID = "init-bootstrap";
-    /** 初始化引导密钥展示名称 */
-    public static final String BOOTSTRAP_KEY_NAME = "初始化引导密钥 (data/init/credentials.properties)";
     /** 限流按 IP 桶前缀 */
     public static final String RATE_BUCKET_IP_PREFIX = "ip:";
     /** 限流按密钥桶前缀 */

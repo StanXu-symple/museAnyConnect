@@ -23,11 +23,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class AdminAuthServiceTest {
 
     @Test
-    void autoGeneratesStrongCredentialsInInitDirAndReusesAcrossRestarts(@TempDir Path tempInitDir) throws Exception {
+    void autoGeneratesStrongAdminPasswordInInitDirWithoutApiKeyAndReusesAcrossRestarts(@TempDir Path tempInitDir) throws Exception {
         AuthProperties props = new AuthProperties();
         props.setUsername("opsadmin");
 
-        // 1. 首次启动：文件不存在时自动生成高熵随机密码与初始 API Key，并写入持久化目录
+        // 1. 首次启动：文件不存在时仅自动生成高熵随机管理员密码，不自动生成任何默认 API Key
         BootstrapCredentialsManager firstBoot = new BootstrapCredentialsManager(tempInitDir, props.getUsername());
         Path file = firstBoot.getCredentialsFilePath();
         assertThat(firstBoot.isNewlyGenerated()).isTrue();
@@ -35,10 +35,9 @@ class AdminAuthServiceTest {
 
         Properties persisted = loadProps(file);
         String generatedPassword = persisted.getProperty(SecurityConstants.INIT_PROP_ADMIN_PASSWORD);
-        String generatedApiKey = persisted.getProperty(SecurityConstants.INIT_PROP_RELAY_API_KEY);
         assertThat(persisted.getProperty(SecurityConstants.INIT_PROP_ADMIN_USERNAME)).isEqualTo("opsadmin");
         assertThat(generatedPassword).isNotBlank().hasSizeGreaterThanOrEqualTo(20).isNotEqualTo("123456");
-        assertThat(generatedApiKey).startsWith(SecurityConstants.INIT_API_KEY_PREFIX).isNotEqualTo("123456789");
+        assertThat(persisted.getProperty("relay.api-key")).isNull();
 
         AdminAuthService service = new AdminAuthService(props, firstBoot);
         // 消费后管理器内存中的明文密码副本必须被清除
@@ -58,18 +57,17 @@ class AdminAuthServiceTest {
         service.invalidateSession(ok.session().id());
         assertThat(service.resolveSession(ok.session().id())).isEmpty();
 
-        // 2. 模拟重启：文件已存在时直接复用既有凭据，不覆盖重写
+        // 2. 模拟重启：文件已存在时直接复用既有管理员凭据，不覆盖重写
         BootstrapCredentialsManager secondBoot = new BootstrapCredentialsManager(tempInitDir, "ignored-user");
         assertThat(secondBoot.isNewlyGenerated()).isFalse();
         assertThat(secondBoot.getAdminUsername()).isEqualTo("opsadmin");
         assertThat(secondBoot.consumeAdminPassword()).isEqualTo(generatedPassword);
-        assertThat(secondBoot.consumeBootstrapApiKey()).isEqualTo(generatedApiKey);
     }
 
     @Test
     void rejectsExistingCredentialsFileWithBlankAdminPassword(@TempDir Path tempInitDir) throws Exception {
         Path file = tempInitDir.resolve("credentials.properties");
-        Files.writeString(file, "admin.username=admin\nadmin.password=\nrelay.api-key=mk_init_abc\n", StandardCharsets.UTF_8);
+        Files.writeString(file, "admin.username=admin\nadmin.password=\n", StandardCharsets.UTF_8);
 
         assertThatThrownBy(() -> new BootstrapCredentialsManager(tempInitDir, "admin"))
                 .isInstanceOf(IllegalStateException.class)
@@ -79,7 +77,7 @@ class AdminAuthServiceTest {
     @Test
     void locksOutIpAfterConfiguredFailedAttemptsAndEnforcesSessionCap(@TempDir Path tempInitDir) throws Exception {
         Path file = tempInitDir.resolve("credentials.properties");
-        Files.writeString(file, "admin.username=admin\nadmin.password=StrongTestPass!2026\nrelay.api-key=\n", StandardCharsets.UTF_8);
+        Files.writeString(file, "admin.username=admin\nadmin.password=StrongTestPass!2026\n", StandardCharsets.UTF_8);
 
         AuthProperties props = new AuthProperties();
         props.setMaxFailedAttempts(2);

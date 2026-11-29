@@ -66,7 +66,7 @@ muse:
     # 平滑轮换 API Key 时旧密钥自动保留的宽限小时数（0 表示立即吊销旧密钥）
     rotation-grace-hours: ${MUSE_API_ROTATION_GRACE_HOURS:24}
   auth:
-    # 首次初始化生成凭据文件时的默认管理员用户名（实际密码与初始 API Key 由程序生成并持久化在 ${muse.data.init-dir}/credentials.properties）
+    # 首次初始化生成凭据文件时的默认管理员用户名（管理员随机密码持久化在 ${muse.data.init-dir}/credentials.properties；API Key 全部由控制台 /api-keys 手动签发）
     username: ${MUSE_ADMIN_USERNAME:admin}
     session-ttl-minutes: ${MUSE_AUTH_SESSION_TTL_MINUTES:720}
     max-failed-attempts: ${MUSE_AUTH_MAX_FAILED_ATTEMPTS:5}

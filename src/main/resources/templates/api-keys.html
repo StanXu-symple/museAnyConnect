@@ -62,10 +62,6 @@
         <input id="createdPlainKeyInput" type="text" class="form-control mono" th:value="${createdPlainKey}" readonly>
     </section>
 
-    <div th:if="${bootstrapKeyEnabled}" class="alert alert-warn">
-        当前已启用初始化配置文件 <span class="mono">data/init/credentials.properties</span> 中的初始中转密钥（仅允许数据面中转与只读发现，已强制封禁连接器管理与明文导出接口）。如需按业务隔离权限，可在下方签发最小权限托管密钥；迁移完成后可将配置文件中的 <span class="mono">relay.api-key</span> 留空并重启以停用初始密钥。
-    </div>
-
     <!-- 全局安全策略摘要 -->
     <section class="stats-grid">
         <div class="stat-card stat-card-blue">

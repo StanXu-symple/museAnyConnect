@@ -9,7 +9,6 @@ import com.muse.connect.model.ApiKeyRecord;
 import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.repository.ApiKeyRepository;
 import com.muse.connect.security.ApiRoutePolicy.RouteRequirement;
-import com.muse.connect.security.BootstrapCredentialsManager;
 import com.muse.connect.security.CidrMatcher;
 import com.muse.connect.security.IpFailureLockoutGuard;
 import com.muse.connect.security.IpFailureLockoutGuard.LockoutOutcome;
@@ -37,11 +36,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 托管 API 密钥全生命周期管理与请求鉴权风控核心服务。
  * <p>
- * 核心职责：
- * 1) 签发高熵随机密钥（格式 {@code mk_<id>_<secret>}），仅在 SQLite 持久化随机盐与 SHA-256 摘要，绝不落盘明文；
- * 2) 热路径通过内存缓存 O(1) 校验密钥、过期时间、吊销状态、最小权限（Scope + Profile 绑定）与单密钥/全局 IP 白名单；
- * 3) 内置按 IP 防爆破锁定与双层有界内存令牌桶限流（按密钥 + 按 IP），最近使用时间仅驻留内存，零 SQLite 写放大；
- * 4) 支持平滑密钥轮换（签发新密钥并为旧密钥自动设置宽限期过期时间）。
+ * 全部 API 密钥均由管理员登录控制台后在 {@code /api-keys} 按最小权限手动签发，程序不自动生成任何默认 API Key：
+ * 1) SQLite {@code api_key} 仅持久化随机盐与 SHA-256 摘要，绝不落盘明文密钥；
+ * 2) 全部密钥统一受有效期（TTL）、即时吊销、平滑轮换、Scope 与 Profile 最小权限、单密钥/全局 IP 白名单约束；
+ * 3) 内置按 IP 防爆破锁定与双层有界内存令牌桶限流（按密钥 + 按 IP），最近使用时间仅驻留内存，零 SQLite 写放大。
  */
 @Service
 public class ApiKeyService {
@@ -63,19 +61,14 @@ public class ApiKeyService {
     private final IpFailureLockoutGuard failureGuard;
     private final TokenBucketRateLimiter rateLimiter = new TokenBucketRateLimiter();
 
-    private final boolean bootstrapKeyEnabled;
-    private final byte[] bootstrapSalt;
-    private final byte[] bootstrapHash;
-
-    /** 活跃与历史托管密钥内存索引（keyId -> CachedKey），所有增删改操作同步刷新 */
+    /** 全部托管密钥内存索引（keyId -> CachedKey），所有增删改操作同步刷新 */
     private final ConcurrentHashMap<String, CachedKey> keyCache = new ConcurrentHashMap<>();
     /** 仅驻留 JVM 内存的最近使用时间记录（不写库） */
     private final ConcurrentHashMap<String, Long> lastUsedAtById = new ConcurrentHashMap<>();
 
     public ApiKeyService(
             ApiKeyRepository repository,
-            ApiSecurityProperties securityProperties,
-            BootstrapCredentialsManager credentialsManager
+            ApiSecurityProperties securityProperties
     ) {
         this.repository = repository;
         this.securityProperties = securityProperties;
@@ -85,26 +78,8 @@ public class ApiKeyService {
                 Duration.ofMinutes(securityProperties.getLockoutMinutes())
         );
 
-        String initBootstrapKey = credentialsManager.consumeBootstrapApiKey();
-        if (StringUtils.hasText(initBootstrapKey)) {
-            this.bootstrapSalt = randomBytes(SALT_BYTES);
-            this.bootstrapHash = sha256Salted(this.bootstrapSalt, initBootstrapKey.trim());
-            this.bootstrapKeyEnabled = true;
-            log.info(LogMessageConstants.API_BOOTSTRAP_KEY_INFO, credentialsManager.getCredentialsFilePath());
-        } else {
-            this.bootstrapSalt = null;
-            this.bootstrapHash = null;
-            this.bootstrapKeyEnabled = false;
-        }
-
         reloadCache();
-        if (!this.bootstrapKeyEnabled) {
-            log.info(
-                    LogMessageConstants.API_BOOTSTRAP_KEY_DISABLED_INFO,
-                    credentialsManager.getCredentialsFilePath(),
-                    countActiveKeys()
-            );
-        }
+        log.info(LogMessageConstants.API_KEYS_LOADED_INFO, countActiveKeys());
     }
 
     /** 重新从 SQLite 加载全部托管密钥到内存索引 */
@@ -115,13 +90,9 @@ public class ApiKeyService {
         }
     }
 
-    public boolean isBootstrapKeyEnabled() {
-        return bootstrapKeyEnabled;
-    }
-
-    /** 是否存在任意可用的机器 API 密钥（环境变量引导密钥或活跃托管密钥） */
+    /** 是否存在任意活跃的托管 API 密钥 */
     public boolean hasAnyActiveKey() {
-        return bootstrapKeyEnabled || countActiveKeys() > 0;
+        return countActiveKeys() > 0;
     }
 
     public long countActiveKeys() {
@@ -154,7 +125,7 @@ public class ApiKeyService {
      * 平滑轮换指定 API 密钥：
      * 1) 继承原密钥的名称、Scope、允许连接器列表、IP 白名单与限流配置签发一把新密钥；
      * 2) 根据宽限期配置，若 graceHours > 0 则将旧密钥过期时间收紧至 {@code now + graceHours}（不延长原本更早的过期时间），
-     *    若 graceHours == 0 则立即吊销旧密钥。
+     *    若 graceHours == 0 则立即吊销旧密钥并清理初始化文件明文。
      */
     public RotatedApiKey rotateKey(String id, Integer customGraceHours) {
         CachedKey existing = keyCache.get(id);
@@ -249,7 +220,7 @@ public class ApiKeyService {
             return ApiAuthDecision.forbidden(ExceptionMessageConstants.AUTH_API_IP_NOT_ALLOWED);
         }
 
-        // 3. 校验密钥凭据（托管密钥或显式环境变量引导密钥）
+        // 3. 统一通过托管密钥缓存执行常量时间摘要校验、吊销校验与过期校验
         String trimmedKey = rawKey == null ? RouteConstants.EMPTY : rawKey.trim();
         KeyVerification verification = verifyCredential(trimmedKey);
         if (verification.status() != VerifyStatus.VALID) {
@@ -321,64 +292,54 @@ public class ApiKeyService {
         return ApiAuthDecision.allowed(principal, merged);
     }
 
-    /** 校验密钥密文并检查生命周期状态（先做常量时间密文校验，再判定吊销/过期，防止枚举密钥 ID） */
+    /** 统一校验托管密钥密文并检查生命周期状态（先常量时间密文比对，再判定吊销/过期，防止枚举密钥 ID） */
     private KeyVerification verifyCredential(String trimmedKey) {
-        if (!StringUtils.hasText(trimmedKey)) {
+        ParsedApiKey parsed = parseManagedKey(trimmedKey);
+        if (parsed == null) {
+            return KeyVerification.invalid();
+        }
+        CachedKey cached = keyCache.get(parsed.keyId());
+        if (cached == null) {
+            return KeyVerification.invalid();
+        }
+        byte[] computed = sha256Salted(cached.salt(), parsed.secret());
+        if (!MessageDigest.isEqual(cached.secretHash(), computed)) {
             return KeyVerification.invalid();
         }
 
-        // 1. 优先按托管密钥格式 mk_<id>_<secret> O(1) 定位
-        if (trimmedKey.startsWith(SecurityConstants.API_KEY_PREFIX)) {
-            String withoutPrefix = trimmedKey.substring(SecurityConstants.API_KEY_PREFIX.length());
-            int sepIdx = withoutPrefix.indexOf(SecurityConstants.API_KEY_DELIMITER);
-            if (sepIdx > 0 && sepIdx < withoutPrefix.length() - 1) {
-                String keyId = withoutPrefix.substring(0, sepIdx);
-                String secret = withoutPrefix.substring(sepIdx + 1);
-                CachedKey cached = keyCache.get(keyId);
-                if (cached != null) {
-                    byte[] computed = sha256Salted(cached.salt(), secret);
-                    if (MessageDigest.isEqual(cached.secretHash(), computed)) {
-                        ApiKeyRecord record = cached.record();
-                        if (record.isRevoked()) {
-                            return KeyVerification.revoked();
-                        }
-                        if (record.isExpired(System.currentTimeMillis())) {
-                            return KeyVerification.expired();
-                        }
-                        AuthenticatedPrincipal principal = new AuthenticatedPrincipal(
-                                record.getId(),
-                                record.getName(),
-                                record.getKeyPrefix(),
-                                Set.copyOf(record.getScopes()),
-                                Set.copyOf(record.getAllowedProfileIds()),
-                                record.getRateLimitRpm(),
-                                false
-                        );
-                        return KeyVerification.valid(principal, cached.cidrMatcher());
-                    }
-                    return KeyVerification.invalid();
-                }
-            }
+        ApiKeyRecord record = cached.record();
+        if (record.isRevoked()) {
+            return KeyVerification.revoked();
         }
-
-        // 2. 兼容显式配置的环境变量引导密钥（仅授予数据面权限，禁止访问管理面）
-        if (bootstrapKeyEnabled) {
-            byte[] computed = sha256Salted(bootstrapSalt, trimmedKey);
-            if (MessageDigest.isEqual(bootstrapHash, computed)) {
-                AuthenticatedPrincipal principal = new AuthenticatedPrincipal(
-                        SecurityConstants.BOOTSTRAP_KEY_ID,
-                        SecurityConstants.BOOTSTRAP_KEY_NAME,
-                        SecurityConstants.BOOTSTRAP_KEY_ID,
-                        Set.copyOf(ApiKeyScope.allDataPlaneScopes()),
-                        Set.of(),
-                        0,
-                        true
-                );
-                return KeyVerification.valid(principal, CidrMatcher.parse(RouteConstants.EMPTY));
-            }
+        if (record.isExpired(System.currentTimeMillis())) {
+            return KeyVerification.expired();
         }
+        AuthenticatedPrincipal principal = new AuthenticatedPrincipal(
+                record.getId(),
+                record.getName(),
+                record.getKeyPrefix(),
+                Set.copyOf(record.getScopes()),
+                Set.copyOf(record.getAllowedProfileIds()),
+                record.getRateLimitRpm()
+        );
+        return KeyVerification.valid(principal, cached.cidrMatcher());
+    }
 
-        return KeyVerification.invalid();
+    private static ParsedApiKey parseManagedKey(String raw) {
+        if (!StringUtils.hasText(raw) || !raw.startsWith(SecurityConstants.API_KEY_PREFIX)) {
+            return null;
+        }
+        String withoutPrefix = raw.substring(SecurityConstants.API_KEY_PREFIX.length());
+        int sepIdx = withoutPrefix.indexOf(SecurityConstants.API_KEY_DELIMITER);
+        if (sepIdx <= 0 || sepIdx >= withoutPrefix.length() - 1) {
+            return null;
+        }
+        String keyId = withoutPrefix.substring(0, sepIdx);
+        String secret = withoutPrefix.substring(sepIdx + 1);
+        if (keyId.length() > 24 || secret.isEmpty()) {
+            return null;
+        }
+        return new ParsedApiKey(keyId, secret);
     }
 
     private IssuedApiKey persistNewKey(
@@ -532,6 +493,8 @@ public class ApiKeyService {
         }
     }
 
+    private record ParsedApiKey(String keyId, String secret) {}
+
     private record CachedKey(ApiKeyRecord record, byte[] salt, byte[] secretHash, CidrMatcher cidrMatcher) {}
 
     private enum VerifyStatus {
@@ -582,8 +545,7 @@ public class ApiKeyService {
             String keyPrefix,
             Set<ApiKeyScope> scopes,
             Set<String> allowedProfileIds,
-            int rateLimitRpm,
-            boolean bootstrapEnvKey
+            int rateLimitRpm
     ) {}
 
     /** API 请求鉴权与风控最终判决结果 */

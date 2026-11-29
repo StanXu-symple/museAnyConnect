@@ -26,13 +26,10 @@ import java.util.Base64;
 import java.util.Properties;
 
 /**
- * 持久化数据卷初始化凭据管理器（{@code ${muse.data.init-dir}/credentials.properties}）。
+ * 持久化数据卷管理员初始化凭据管理器（{@code ${muse.data.init-dir}/credentials.properties}）。
  * <p>
- * 彻底取代硬编码弱默认凭据与环境变量明文注入：
- * 1) 首次启动若凭据文件不存在，则使用 {@link SecureRandom} 生成高熵随机管理员密码与初始中转 API Key，
- *    写入挂载在数据卷下的初始化配置文件，并收紧 POSIX 权限为 0600；
- * 2) 后续重启若凭据文件已存在，则直接读取复用其中的管理员账号、密码与初始中转 API Key；
- * 3) 在服务启动阶段被 {@code AdminAuthService} 与 {@code ApiKeyService} 消费并转为内存摘要后，立即清空本类中的明文副本。
+ * 仅负责管理员控制台登录凭据的首次自动生成与持久化复用（0600 权限）；
+ * 机器中转 API Key 不再自动生成，全部由管理员登录控制台后在 {@code /api-keys} 按最小权限手动签发。
  */
 @Component
 public class BootstrapCredentialsManager {
@@ -40,12 +37,10 @@ public class BootstrapCredentialsManager {
     private static final Logger log = LoggerFactory.getLogger(BootstrapCredentialsManager.class);
 
     private static final int ADMIN_PASSWORD_RANDOM_BYTES = 18;
-    private static final int API_KEY_RANDOM_BYTES = 32;
 
     private final Path credentialsFile;
     private final String adminUsername;
     private String adminPassword;
-    private String bootstrapApiKey;
     private final boolean newlyGenerated;
 
     @Autowired
@@ -64,7 +59,6 @@ public class BootstrapCredentialsManager {
         LoadedCredentials loaded = loadOrCreate(normalizedDir, this.credentialsFile, fallbackUser);
         this.adminUsername = loaded.username();
         this.adminPassword = loaded.password();
-        this.bootstrapApiKey = loaded.apiKey();
         this.newlyGenerated = loaded.newlyGenerated();
     }
 
@@ -87,13 +81,6 @@ public class BootstrapCredentialsManager {
         return value;
     }
 
-    /** 消费初始中转 API Key 并在内存中立即清除副本 */
-    public synchronized String consumeBootstrapApiKey() {
-        String value = this.bootstrapApiKey;
-        this.bootstrapApiKey = null;
-        return value;
-    }
-
     private LoadedCredentials loadOrCreate(Path initDir, Path filePath, String fallbackUser) {
         try {
             Files.createDirectories(initDir);
@@ -102,13 +89,9 @@ public class BootstrapCredentialsManager {
             if (!Files.exists(filePath)) {
                 SecureRandom random = new SecureRandom();
                 String generatedPassword = randomUrlToken(random, ADMIN_PASSWORD_RANDOM_BYTES);
-                String generatedApiKey = SecurityConstants.INIT_API_KEY_PREFIX
-                        + randomUrlToken(random, API_KEY_RANDOM_BYTES);
-
                 String content = SecurityConstants.INIT_CREDENTIALS_HEADER
                         + SecurityConstants.INIT_PROP_ADMIN_USERNAME + "=" + fallbackUser + "\n"
-                        + SecurityConstants.INIT_PROP_ADMIN_PASSWORD + "=" + generatedPassword + "\n"
-                        + SecurityConstants.INIT_PROP_RELAY_API_KEY + "=" + generatedApiKey + "\n";
+                        + SecurityConstants.INIT_PROP_ADMIN_PASSWORD + "=" + generatedPassword + "\n";
 
                 try {
                     Files.writeString(
@@ -120,7 +103,7 @@ public class BootstrapCredentialsManager {
                     );
                     applyPosixPermissionsQuietly(filePath, SecurityConstants.POSIX_PERM_FILE_OWNER_ONLY);
                     log.info(LogMessageConstants.INIT_CREDENTIALS_GENERATED_INFO, filePath);
-                    return new LoadedCredentials(fallbackUser, generatedPassword, generatedApiKey, true);
+                    return new LoadedCredentials(fallbackUser, generatedPassword, true);
                 } catch (FileAlreadyExistsException ignored) {
                     // 并发启动时若文件已由其他进程创建，则直接读取已有文件
                 }
@@ -140,10 +123,9 @@ public class BootstrapCredentialsManager {
                 throw new IllegalStateException(
                         ExceptionMessageConstants.INIT_CREDENTIALS_PASSWORD_MISSING_PREFIX + filePath);
             }
-            String apiKey = trimOrEmpty(props.getProperty(SecurityConstants.INIT_PROP_RELAY_API_KEY));
 
             log.info(LogMessageConstants.INIT_CREDENTIALS_LOADED_INFO, filePath);
-            return new LoadedCredentials(username, password, apiKey, false);
+            return new LoadedCredentials(username, password, false);
         } catch (IOException ex) {
             throw new IllegalStateException(ExceptionMessageConstants.INIT_CREDENTIALS_IO_FAILED_PREFIX + filePath, ex);
         }
@@ -179,5 +161,5 @@ public class BootstrapCredentialsManager {
         }
     }
 
-    private record LoadedCredentials(String username, String password, String apiKey, boolean newlyGenerated) {}
+    private record LoadedCredentials(String username, String password, boolean newlyGenerated) {}
 }

@@ -11,7 +11,7 @@ import java.nio.file.Path;
 import java.util.Properties;
 
 /**
- * 集成测试辅助工具：从数据卷初始化目录中的 {@code credentials.properties} 读取自动生成的管理员与初始 API Key 凭据。
+ * 集成测试辅助工具：从数据卷初始化目录中的 {@code credentials.properties} 读取自动生成的管理员登录凭据。
  */
 final class TestCredentialsHelper {
 
@@ -31,10 +31,9 @@ final class TestCredentialsHelper {
         }
         return new Credentials(
                 props.getProperty(SecurityConstants.INIT_PROP_ADMIN_USERNAME, "").trim(),
-                props.getProperty(SecurityConstants.INIT_PROP_ADMIN_PASSWORD, "").trim(),
-                props.getProperty(SecurityConstants.INIT_PROP_RELAY_API_KEY, "").trim()
+                props.getProperty(SecurityConstants.INIT_PROP_ADMIN_PASSWORD, "").trim()
         );
     }
 
-    record Credentials(String username, String password, String apiKey) {}
+    record Credentials(String username, String password) {}
 }

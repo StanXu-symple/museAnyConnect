@@ -49,7 +49,7 @@
         未开启管理员登录保护：请检查数据卷初始化凭据文件 <span class="mono">data/init/credentials.properties</span>。
     </div>
     <div th:if="${apiKeyEnabled}" class="alert alert-warn">
-        已启用机器 API 密钥鉴权（当前活跃托管密钥 <strong th:text="${activeApiKeyCount}">0</strong> 把<span th:if="${bootstrapKeyEnabled}">，且已启用 <span class="mono">data/init/credentials.properties</span> 初始化引导密钥</span>）：调用 <span class="mono">/api/relay/**</span> 与只读发现接口请携带 <span class="mono">X-Muse-Key</span>；连接器管理与明文导出仅限管理员会话访问。<a th:href="@{/api-keys}" style="margin-left: 6px; font-weight: 600;">管理 API 密钥 →</a>
+        已启用机器 API 密钥鉴权（当前活跃托管密钥 <strong th:text="${activeApiKeyCount}">0</strong> 把）：调用 <span class="mono">/api/relay/**</span> 与只读发现接口请携带 <span class="mono">X-Muse-Key</span>；连接器管理与明文导出仅限管理员会话访问。<a th:href="@{/api-keys}" style="margin-left: 6px; font-weight: 600;">管理 API 密钥 →</a>
     </div>
     <div th:if="${!apiKeyEnabled}" class="alert alert-warn">
         当前尚未启用任何活跃的机器 API 密钥：如需供 Muse / AI 调用 <span class="mono">/api/relay/**</span>，请前往 <a th:href="@{/api-keys}" style="font-weight: 600;">API 密钥管理</a> 签发最小权限密钥。

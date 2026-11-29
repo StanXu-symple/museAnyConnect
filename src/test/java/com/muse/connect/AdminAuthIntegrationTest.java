@@ -2,7 +2,11 @@ package com.muse.connect;
 
 import com.muse.connect.TestCredentialsHelper.Credentials;
 import com.muse.connect.config.RelayAuthFilter;
+import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.security.BootstrapCredentialsManager;
+import com.muse.connect.service.ApiKeyService;
+import com.muse.connect.service.ApiKeyService.CreateApiKeyRequest;
+import com.muse.connect.service.ApiKeyService.IssuedApiKey;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,6 +18,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -47,12 +52,25 @@ class AdminAuthIntegrationTest {
     @Autowired
     private BootstrapCredentialsManager credentialsManager;
 
+    @Autowired
+    private ApiKeyService apiKeyService;
+
     @Test
     void protectsWebAndApiWithLoginCsrfRateLimitAndApiKey() throws Exception {
         Credentials creds = TestCredentialsHelper.read(credentialsManager);
         assertThat(creds.password()).isNotBlank().isNotEqualTo("123456");
-        assertThat(creds.apiKey()).isNotBlank().isNotEqualTo("123456789");
 
+        IssuedApiKey issued = apiKeyService.createKey(new CreateApiKeyRequest(
+                "AdminTest-Key",
+                List.of(ApiKeyScope.CONNECTORS_READ.getCode()),
+                List.of(),
+                "",
+                0,
+                7
+        ));
+        String testApiKey = issued.plainKey();
+
+        try {
         // 1. 公开健康检查端点无需登录即可访问
         mockMvc.perform(get("/health"))
                 .andExpect(status().isOk())
@@ -83,12 +101,12 @@ class AdminAuthIntegrationTest {
         mockMvc.perform(get("/api/connectors/export"))
                 .andExpect(status().isUnauthorized());
 
-        // 3. 机器 API 调用方携带初始化配置文件生成的 X-Muse-Key 可访问数据面只读/中转接口，但禁止访问连接器管理与明文导出接口
-        mockMvc.perform(get("/api/stats").header(RelayAuthFilter.HEADER_NAME, creds.apiKey()))
+        // 3. 手动签发的托管 X-Muse-Key 可访问数据面只读/中转接口，但禁止访问连接器管理与明文导出接口
+        mockMvc.perform(get("/api/stats").header(RelayAuthFilter.HEADER_NAME, testApiKey))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.stats.connectorCount").isNumber());
 
-        mockMvc.perform(get("/api/connectors/export").header(RelayAuthFilter.HEADER_NAME, creds.apiKey()))
+        mockMvc.perform(get("/api/connectors/export").header(RelayAuthFilter.HEADER_NAME, testApiKey))
                 .andExpect(status().isForbidden());
 
         // 4. 连续登录失败 3 次后触发 IP 临时锁定（且旧硬编码密码 123456 必然失败）
@@ -181,7 +199,7 @@ class AdminAuthIntegrationTest {
 
         // 删除连接器属于管理面接口，API Key 必须被拒绝（403），仅允许管理员会话 + CSRF 执行
         mockMvc.perform(delete("/api/connectors/tg-auth-test")
-                        .header(RelayAuthFilter.HEADER_NAME, creds.apiKey()))
+                        .header(RelayAuthFilter.HEADER_NAME, testApiKey))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(delete("/api/connectors/tg-auth-test")
@@ -199,6 +217,9 @@ class AdminAuthIntegrationTest {
         mockMvc.perform(get("/").cookie(sessionCookie))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/login"));
+        } finally {
+            apiKeyService.deleteKey(issued.record().getId());
+        }
     }
 
     private String extractCookieValue(String setCookieHeader, String name) {

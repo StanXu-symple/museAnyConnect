@@ -65,7 +65,7 @@ museAnyConnect/
    ```text
    data/
    ├── init/
-   │   ├── credentials.properties   # 首次启动自动生成的管理员密码与初始中转 API Key（0600 权限，重启自动复用）
+   │   ├── credentials.properties   # 首次启动自动生成的管理员登录密码（0600 权限，重启自动复用）
    │   └── master.key               # 首次启动自动生成的 AES-256-GCM 主加密密钥（0600 权限，用于加密 SQLite config_json）
    ├── sqlite/
    │   └── muse-connect.db          # SQLite 单文件数据库（WAL 模式，目录 0700 / 文件 0600）
@@ -114,7 +114,7 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
 | :--- | :--- | :--- | :--- |
 | `server.port` | `SERVER_PORT` | `8080` | HTTP 服务端口 |
 | `muse.data.dir` | `MUSE_DATA_DIR` | `./data`（Docker 内为 `/data`） | 持久化数据根目录（自动创建 `init/`、`sqlite/` 与 `logs/` 子目录） |
-| `muse.data.init-dir` | `MUSE_INIT_DIR` | `${MUSE_DATA_DIR}/init` | 初始化凭据目录；首次启动自动生成 `credentials.properties`（含随机强密码与初始中转 API Key），重启自动复用 |
+| `muse.data.init-dir` | `MUSE_INIT_DIR` | `${MUSE_DATA_DIR}/init` | 初始化目录；首次启动自动生成 `credentials.properties`（管理员随机强密码）与 `master.key`（AES-256-GCM 主加密密钥） |
 | `muse.data.sqlite-dir` | `MUSE_SQLITE_DIR` | `${MUSE_DATA_DIR}/sqlite` | SQLite 数据库文件目录 |
 | `muse.data.log-dir` | `MUSE_LOG_DIR` | `${MUSE_DATA_DIR}/logs` | 应用滚动日志文件目录 |
 | `spring.datasource.url` | `MUSE_SQLITE_URL` | `jdbc:sqlite:${muse.data.sqlite-dir}/muse-connect.db?...` | 可选：自定义完整 SQLite JDBC 连接串 |
@@ -144,7 +144,7 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
   - 标注了数据面 `@ApiAccess(scope = ..., profileIdParam = ...)` 的中转与只读接口（`/api/relay/**`、`/api/ai/**`、只读 `GET /api/connectors`、`GET /api/connectors/{id}`、`POST /api/connectors/{id}/test`、`GET /api/stats`）通过控制台 `/api-keys` 签发的托管 API Key（格式 `mk_<id>_<secret>`）鉴权，支持细粒度 **Scope**（`relay:x`、`relay:telegram`、`relay:ssh`、`connectors:read`、`ai:docs`）、**连接器 Profile 级绑定**、**单密钥/全局 IP CIDR 白名单**、**过期时间**、**平滑轮换（双密钥宽限期）**与**即时吊销**。
 - **零硬编码凭据与数据卷自动初始化**：
   - 彻底移除 `123456` / `123456789` 等硬编码弱默认凭据，也不再通过环境变量写入明文密码或 API Key；
-  - 首次启动时由程序自动生成高熵随机管理员密码（24 位）、初始中转 API Key（`mk_init_...`）与独立 AES-256-GCM 主加密密钥（`data/init/master.key`），持久化至数据卷 `data/init/`（目录 `0700` / 文件 `0600`，且不输出明文到日志文件）；重启时自动读取并复用；
+  - 首次启动时仅自动生成高熵随机管理员密码（24 位，存入 `data/init/credentials.properties`）与独立 AES-256-GCM 主加密密钥（存入 `data/init/master.key`），目录 `0700` / 文件 `0600`，不输出明文到日志；**程序不再自动生成任何默认 API Key**，所有机器中转 API Key 均需登录控制台后在 `/api-keys` 按最小权限手动签发；
   - **连接器配置静态加密与数据卷权限收紧**：SQLite `connector_profile.config_json` 在落盘前自动经 AES-256-GCM 加密（按条随机 96-bit IV + 绑定 `profileId` 作为 AAD，兼容并自动加密升级旧版明文记录）；容器启用 `umask 077`，且应用启动期自动将 `data/`、`init/`、`sqlite/`、`logs/` 收紧为 `0700`，将数据库主文件、WAL/SHM 与日志文件收紧为 `0600`；明文导出开关 `MUSE_ALLOW_RAW_EXPORT` 默认关闭（`false`）；
   - 管理员密码在启动期读取后立即在内存派生为 PBKDF2-HMAC-SHA256 摘要并清除明文；托管 API Key 仅在 SQLite 存储随机盐 + SHA-256 摘要（明文仅签发/轮换时展示一次）；
   - 内置独立分桶的按 IP 防爆破锁定（`/login` 与 `/api/**` 独立计数）与纯 JDK 有界内存令牌桶限流（返回 `429` 与 `Retry-After` / `X-RateLimit-*`）；
@@ -174,7 +174,7 @@ docker run -d \
 ```
 
 挂载 `/data` 后，宿主机 `~/museAnyConnect/data` 目录会自动生成：
-- `~/museAnyConnect/data/init/credentials.properties`（首次启动自动生成的管理员密码与初始中转 API Key，执行 `cat ~/museAnyConnect/data/init/credentials.properties` 即可查看）
+- `~/museAnyConnect/data/init/credentials.properties`（首次启动自动生成的管理员登录密码，执行 `cat ~/museAnyConnect/data/init/credentials.properties` 查看后登录控制台并在 `/api-keys` 按需签发 API Key）
 - `~/museAnyConnect/data/sqlite/muse-connect.db`（连接器与托管 API Key 哈希持久化，容器升级/重启后自动保留）
 - `~/museAnyConnect/data/logs/muse-any-connect.log`（滚动运行日志）
 
@@ -187,7 +187,7 @@ docker run -d \
 ```bash
 docker compose pull
 docker compose up -d
-# 查看首次自动生成的管理员登录密码与初始中转 API Key
+# 查看首次自动生成的管理员登录密码（登录后前往 /api-keys 手动签发 API Key）
 cat ./data/init/credentials.properties
 ```
 

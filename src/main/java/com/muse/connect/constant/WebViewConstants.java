@@ -22,7 +22,6 @@ public final class WebViewConstants {
     public static final String ATTR_ACTIVITIES = "activities";
     public static final String ATTR_API_KEY_ENABLED = "apiKeyEnabled";
     public static final String ATTR_ACTIVE_API_KEY_COUNT = "activeApiKeyCount";
-    public static final String ATTR_BOOTSTRAP_KEY_ENABLED = "bootstrapKeyEnabled";
     public static final String ATTR_API_KEYS = "apiKeys";
     public static final String ATTR_API_KEY_SCOPES = "apiKeyScopes";
     public static final String ATTR_SECURITY_POLICY = "securityPolicy";

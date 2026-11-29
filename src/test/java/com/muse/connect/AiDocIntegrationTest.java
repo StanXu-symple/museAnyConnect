@@ -5,11 +5,15 @@ import com.muse.connect.aidoc.AiDocMeta;
 import com.muse.connect.aidoc.AiDocScanner;
 import com.muse.connect.aidoc.AiEndpointDescriptor;
 import com.muse.connect.config.RelayAuthFilter;
+import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.model.AuthMode;
 import com.muse.connect.model.ConnectorConfig;
 import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
 import com.muse.connect.security.BootstrapCredentialsManager;
+import com.muse.connect.service.ApiKeyService;
+import com.muse.connect.service.ApiKeyService.CreateApiKeyRequest;
+import com.muse.connect.service.ApiKeyService.IssuedApiKey;
 import com.muse.connect.service.ConnectorService;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
@@ -49,10 +53,21 @@ class AiDocIntegrationTest {
     @Autowired
     private BootstrapCredentialsManager credentialsManager;
 
+    @Autowired
+    private ApiKeyService apiKeyService;
+
     @Test
     void scansAnnotatedEndpointsAndGeneratesDynamicMaskedLlmsTxt() throws Exception {
         Credentials creds = TestCredentialsHelper.read(credentialsManager);
-        String testApiKey = creds.apiKey();
+        IssuedApiKey issued = apiKeyService.createKey(new CreateApiKeyRequest(
+                "AI-Doc-Test-Key",
+                List.of(ApiKeyScope.AI_DOCS.getCode()),
+                List.of(),
+                "",
+                0,
+                7
+        ));
+        String testApiKey = issued.plainKey();
         // 1. 扫描器自动发现标注注解的端点，并通过反射提取请求体 Record 字段
         List<AiEndpointDescriptor> endpoints = aiDocScanner.getEndpoints();
         assertThat(endpoints).isNotEmpty();
@@ -158,6 +173,7 @@ class AiDocIntegrationTest {
                     .andExpect(content().string(containsString("AI 接口文档 (llms.txt · 注解自动生成)")))
                     .andExpect(content().string(containsString("ssh-ai-demo")));
         } finally {
+            apiKeyService.deleteKey(issued.record().getId());
             connectorService.delete("ssh-ai-demo");
             connectorService.delete("x-disabled-demo");
         }

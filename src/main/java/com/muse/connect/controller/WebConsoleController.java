@@ -81,7 +81,6 @@ public class WebConsoleController {
         model.addAttribute(WebViewConstants.ATTR_ACTIVITIES, activityBuffer.recent(25));
         model.addAttribute(WebViewConstants.ATTR_API_KEY_ENABLED, apiKeyService.hasAnyActiveKey());
         model.addAttribute(WebViewConstants.ATTR_ACTIVE_API_KEY_COUNT, apiKeyService.countActiveKeys());
-        model.addAttribute(WebViewConstants.ATTR_BOOTSTRAP_KEY_ENABLED, apiKeyService.isBootstrapKeyEnabled());
         return RouteConstants.VIEW_DASHBOARD;
     }
 
@@ -91,7 +90,6 @@ public class WebConsoleController {
         model.addAttribute(WebViewConstants.ATTR_API_KEY_SCOPES, ApiKeyScope.values());
         model.addAttribute(WebViewConstants.ATTR_CONNECTORS, connectorService.listMasked());
         model.addAttribute(WebViewConstants.ATTR_SECURITY_POLICY, securityProperties);
-        model.addAttribute(WebViewConstants.ATTR_BOOTSTRAP_KEY_ENABLED, apiKeyService.isBootstrapKeyEnabled());
         model.addAttribute(WebViewConstants.ATTR_ACTIVE_API_KEY_COUNT, apiKeyService.countActiveKeys());
         return RouteConstants.VIEW_API_KEYS;
     }
