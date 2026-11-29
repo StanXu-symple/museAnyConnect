@@ -101,6 +101,7 @@ class AiDocIntegrationTest {
         sshCfg.setPort(2222);
         sshCfg.setUsername("ops");
         sshCfg.setPassword("ultra-secret-ssh-pass");
+        sshCfg.setKnownHosts("[10.0.0.8]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl");
         sshCfg.setAllowedCommandPrefixes("uptime,docker ps");
         sshProfile.setConfig(sshCfg);
         connectorService.upsert(sshProfile);

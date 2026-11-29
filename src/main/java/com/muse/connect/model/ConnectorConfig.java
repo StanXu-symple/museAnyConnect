@@ -45,6 +45,8 @@ public class ConnectorConfig {
     private String privateKey;
     private String passphrase;
     private Boolean strictHostKeyChecking;
+    /** 目标主机 OpenSSH known_hosts 公钥记录（开启 strictHostKeyChecking 时必填，防中间人攻击） */
+    private String knownHosts;
     /** SSH 允许执行的命令前缀白名单（必填，逗号分隔；默认拒绝任意未授权命令） */
     private String allowedCommandPrefixes;
     /** SFTP 允许访问的远程绝对目录白名单（可选，逗号分隔；留空默认禁止全部 SFTP 读写） */
@@ -81,6 +83,7 @@ public class ConnectorConfig {
         copy.privateKey = maskIfPresent(this.privateKey);
         copy.passphrase = maskIfPresent(this.passphrase);
         copy.strictHostKeyChecking = this.strictHostKeyChecking;
+        copy.knownHosts = this.knownHosts;
         copy.allowedCommandPrefixes = this.allowedCommandPrefixes;
         copy.allowedSftpRoots = this.allowedSftpRoots;
         copy.allowSftpWrite = this.allowSftpWrite;
@@ -331,6 +334,14 @@ public class ConnectorConfig {
 
     public void setStrictHostKeyChecking(Boolean strictHostKeyChecking) {
         this.strictHostKeyChecking = strictHostKeyChecking;
+    }
+
+    public String getKnownHosts() {
+        return knownHosts;
+    }
+
+    public void setKnownHosts(String knownHosts) {
+        this.knownHosts = trimToNull(knownHosts);
     }
 
     public String getAllowedCommandPrefixes() {

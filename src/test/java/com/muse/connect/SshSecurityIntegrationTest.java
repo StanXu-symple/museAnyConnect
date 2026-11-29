@@ -80,6 +80,17 @@ class SshSecurityIntegrationTest {
         ));
 
         try {
+            // 0. 默认开启 strictHostKeyChecking=true：未填 knownHosts 保存 SSH 连接器必须返回 400
+            ConnectorProfile missingKnownHosts = buildSshProfile("ssh-no-known-hosts", "ls,uptime", null, null);
+            missingKnownHosts.getConfig().setKnownHosts(null);
+            mockMvc.perform(post("/api/connectors")
+                            .cookie(admin.cookie())
+                            .header(RelayAuthFilter.CSRF_HEADER_NAME, admin.csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(missingKnownHosts)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error", containsString("knownHosts")));
+
             // 1. 缺少 allowedCommandPrefixes 保存 SSH 连接器必须返回 400
             ConnectorProfile noAllowlist = buildSshProfile("ssh-no-allowlist", null, null, null);
             mockMvc.perform(post("/api/connectors")
@@ -228,6 +239,7 @@ class SshSecurityIntegrationTest {
         cfg.setPort(22);
         cfg.setUsername("ops");
         cfg.setPassword("secret-pass");
+        cfg.setKnownHosts("127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl");
         cfg.setAllowedCommandPrefixes(allowedPrefixes);
         cfg.setAllowedSftpRoots(allowedSftpRoots);
         cfg.setAllowSftpWrite(allowSftpWrite);

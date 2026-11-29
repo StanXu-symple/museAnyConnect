@@ -16,10 +16,44 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class SshRelayPolicyTest {
 
+    private static final String SAMPLE_KNOWN_HOST =
+            "127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+
     private final SshAccessPolicy policy = new SshAccessPolicy();
     private final SshRelayService service = new SshRelayService(
             null, new AppProperties(), new RelayActivityBuffer(new AppProperties()), policy
     );
+
+    @Test
+    void enforcesStrictHostKeyCheckingByDefaultAndValidatesKnownHosts() {
+        // 未显式设置 strictHostKeyChecking 时默认视为开启（true）
+        ConnectorConfig defaultCfg = new ConnectorConfig();
+        defaultCfg.setAllowedCommandPrefixes("ls,uptime");
+        assertThat(policy.isStrictHostKeyCheckingEnabled(defaultCfg)).isTrue();
+
+        // 默认开启时缺少 knownHosts 必须报 400
+        assertThatThrownBy(() -> policy.validateConnectorConfig(defaultCfg))
+                .isInstanceOf(ConnectorException.class)
+                .satisfies(ex -> assertThat(((ConnectorException) ex).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining("knownHosts");
+
+        // 格式非法的 knownHosts 必须报 400
+        defaultCfg.setKnownHosts("not-a-valid-known-hosts-line");
+        assertThatThrownBy(() -> policy.validateConnectorConfig(defaultCfg))
+                .isInstanceOf(ConnectorException.class)
+                .satisfies(ex -> assertThat(((ConnectorException) ex).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        // 合法 OpenSSH known_hosts 公钥行通过校验
+        defaultCfg.setKnownHosts(SAMPLE_KNOWN_HOST);
+        assertThatCode(() -> policy.validateConnectorConfig(defaultCfg)).doesNotThrowAnyException();
+
+        // 显式关闭 strictHostKeyChecking=false 时允许省略 knownHosts
+        ConnectorConfig optOutCfg = new ConnectorConfig();
+        optOutCfg.setStrictHostKeyChecking(false);
+        optOutCfg.setAllowedCommandPrefixes("ls,uptime");
+        assertThat(policy.isStrictHostKeyCheckingEnabled(optOutCfg)).isFalse();
+        assertThatCode(() -> policy.validateConnectorConfig(optOutCfg)).doesNotThrowAnyException();
+    }
 
     @Test
     void defaultsToDenyWhenAllowlistIsBlankOrEmpty() {
@@ -42,6 +76,7 @@ class SshRelayPolicyTest {
     @Test
     void allowsSafeCommandsMatchingTokenPrefixesAndBlocksAllShellInjections() {
         ConnectorConfig cfg = new ConnectorConfig();
+        cfg.setKnownHosts(SAMPLE_KNOWN_HOST);
         cfg.setAllowedCommandPrefixes("ls, uname, docker ps");
 
         assertThatCode(() -> policy.validateConnectorConfig(cfg)).doesNotThrowAnyException();
@@ -98,6 +133,7 @@ class SshRelayPolicyTest {
                 "ls;id"
         }) {
             ConnectorConfig cfg = new ConnectorConfig();
+            cfg.setKnownHosts(SAMPLE_KNOWN_HOST);
             cfg.setAllowedCommandPrefixes(badPrefix);
             assertThatThrownBy(() -> policy.validateConnectorConfig(cfg))
                     .as("预期保存校验拒绝高危/非法白名单前缀: %s", badPrefix)
@@ -114,6 +150,7 @@ class SshRelayPolicyTest {
     @Test
     void enforcesSftpDefaultDenyRootAllowlistWriteToggleAndCanonicalCheck() {
         ConnectorConfig cfg = new ConnectorConfig();
+        cfg.setKnownHosts(SAMPLE_KNOWN_HOST);
         cfg.setAllowedCommandPrefixes("ls,uptime");
 
         // 1. 未配置 allowedSftpRoots 时，SFTP 读写均默认拒绝

@@ -298,8 +298,12 @@ public class AiDocService {
                                     ? AiDocConstants.CONSTRAINT_SSH_SFTP_READ_WRITE
                                     : AiDocConstants.CONSTRAINT_SSH_SFTP_READ_ONLY)
                     : AiDocConstants.CONSTRAINT_SSH_SFTP_DISABLED;
+            String hostKeySummary = !Boolean.FALSE.equals(cfg.getStrictHostKeyChecking())
+                    ? AiDocConstants.CONSTRAINT_SSH_HOST_KEY_STRICT
+                    : AiDocConstants.CONSTRAINT_SSH_HOST_KEY_DISABLED;
             return AiDocConstants.CONSTRAINT_SSH_PORT_PREFIX
                     + (cfg.getPort() != null ? cfg.getPort() : 22)
+                    + AiDocConstants.CONSTRAINT_SEMICOLON_SPACE + hostKeySummary
                     + AiDocConstants.CONSTRAINT_SEMICOLON_SPACE + prefixes
                     + AiDocConstants.CONSTRAINT_SEMICOLON_SPACE + sftpSummary;
         }

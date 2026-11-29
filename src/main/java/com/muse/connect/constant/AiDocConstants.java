@@ -110,6 +110,8 @@ public final class AiDocConstants {
     public static final String CONSTRAINT_SSH_SFTP_ROOTS_PREFIX = "sftpRoots=";
     public static final String CONSTRAINT_SSH_SFTP_READ_ONLY = " (read-only)";
     public static final String CONSTRAINT_SSH_SFTP_READ_WRITE = " (read-write)";
+    public static final String CONSTRAINT_SSH_HOST_KEY_STRICT = "strictHostKeyChecking=true";
+    public static final String CONSTRAINT_SSH_HOST_KEY_DISABLED = "strictHostKeyChecking=false";
     public static final String CONSTRAINT_SSH_PORT_PREFIX = "port=";
     public static final String CONSTRAINT_SEMICOLON_SPACE = "; ";
     public static final String CONSTRAINT_TG_DEFAULT_CHAT = "defaultChatId=";

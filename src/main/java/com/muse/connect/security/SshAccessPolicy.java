@@ -1,5 +1,7 @@
 package com.muse.connect.security;
 
+import com.jcraft.jsch.HostKey;
+import com.jcraft.jsch.JSch;
 import com.muse.connect.constant.ExceptionMessageConstants;
 import com.muse.connect.constant.HttpConstants;
 import com.muse.connect.constant.SshRelayConstants;
@@ -9,6 +11,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -27,21 +31,56 @@ import java.util.Locale;
 @Component
 public class SshAccessPolicy {
 
+    /** 判断是否启用 SSH 主机密钥严格校验（默认开启：未显式设为 false 即视为 true） */
+    public boolean isStrictHostKeyCheckingEnabled(ConnectorConfig cfg) {
+        return cfg == null || !Boolean.FALSE.equals(cfg.getStrictHostKeyChecking());
+    }
+
     /** 保存/导入 SSH 连接器配置时执行严格前置校验 */
     public void validateConnectorConfig(ConnectorConfig cfg) {
         if (cfg == null) {
             throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.CONNECTOR_CONFIG_REQUIRED);
         }
-        // 1. 强制校验命令白名单非空且不含通配符/高危解释器
+        // 1. 主机密钥严格校验默认开启：开启时强制校验 knownHosts 至少包含一条可解析主机公钥
+        if (isStrictHostKeyCheckingEnabled(cfg)) {
+            validateKnownHosts(cfg.getKnownHosts(), HttpStatus.BAD_REQUEST);
+        }
+
+        // 2. 强制校验命令白名单非空且不含通配符/高危解释器
         parseAndValidateCommandPrefixes(cfg.getAllowedCommandPrefixes(), HttpStatus.BAD_REQUEST, true);
 
-        // 2. 校验 SFTP 目录白名单与写入开关依赖关系
+        // 3. 校验 SFTP 目录白名单与写入开关依赖关系
         boolean hasSftpRoots = StringUtils.hasText(cfg.getAllowedSftpRoots());
         if (Boolean.TRUE.equals(cfg.getAllowSftpWrite()) && !hasSftpRoots) {
             throw new ConnectorException(HttpStatus.BAD_REQUEST, ExceptionMessageConstants.SSH_SFTP_WRITE_REQUIRES_ROOTS);
         }
         if (hasSftpRoots) {
             parseAndValidateSftpRoots(cfg.getAllowedSftpRoots(), HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    /** 使用 JSch 实际解析校验 knownHosts 文本，确保至少包含一条合法 OpenSSH 主机公钥 */
+    public void validateKnownHosts(String knownHosts, HttpStatus errorStatus) {
+        if (!StringUtils.hasText(knownHosts)) {
+            throw new ConnectorException(errorStatus, ExceptionMessageConstants.SSH_KNOWN_HOSTS_REQUIRED);
+        }
+        try {
+            JSch jsch = new JSch();
+            jsch.setKnownHosts(new ByteArrayInputStream(knownHosts.trim().getBytes(StandardCharsets.UTF_8)));
+            HostKey[] hostKeys = jsch.getHostKeyRepository().getHostKey();
+            if (hostKeys == null || hostKeys.length == 0) {
+                throw new ConnectorException(
+                        errorStatus,
+                        ExceptionMessageConstants.SSH_KNOWN_HOSTS_INVALID_PREFIX + "no valid host keys parsed"
+                );
+            }
+        } catch (ConnectorException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new ConnectorException(
+                    errorStatus,
+                    ExceptionMessageConstants.SSH_KNOWN_HOSTS_INVALID_PREFIX + ex.getMessage()
+            );
         }
     }
 

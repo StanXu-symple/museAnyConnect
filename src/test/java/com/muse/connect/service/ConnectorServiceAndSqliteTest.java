@@ -90,6 +90,7 @@ class ConnectorServiceAndSqliteTest {
         cfg.setPort(2222);
         cfg.setUsername("muse");
         cfg.setPassword("super-secret-pass");
+        cfg.setKnownHosts("[127.0.0.1]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl");
         cfg.setAllowedCommandPrefixes("ls,uname,uptime");
         ssh.setConfig(cfg);
 

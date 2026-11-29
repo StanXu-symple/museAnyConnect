@@ -317,6 +317,12 @@ public final class ExceptionMessageConstants {
     public static final String SSH_EXEC_FAILED_PREFIX = "SSH exec failed: ";
     /** SSH 私钥缺失 */
     public static final String SSH_PRIVATE_KEY_MISSING = "SSH privateKey is missing";
+    /** 开启严格主机密钥校验时缺少 knownHosts 主机公钥 */
+    public static final String SSH_KNOWN_HOSTS_REQUIRED =
+            "已启用 SSH 主机密钥严格校验（strictHostKeyChecking=true），必须配置 knownHosts 目标主机公钥（可通过 ssh-keyscan -p <端口> <主机> 获取）";
+    /** SSH knownHosts 内容格式无效提示前缀 */
+    public static final String SSH_KNOWN_HOSTS_INVALID_PREFIX =
+            "SSH knownHosts 格式无效，未能解析出合法主机公钥（示例：10.0.0.5 ssh-ed25519 AAAA...）: ";
     /** SSH 命令白名单未配置（保存/导入阶段强制必填） */
     public static final String SSH_ALLOWLIST_REQUIRED_CONFIG =
             "SSH 连接器必须配置 allowedCommandPrefixes（允许执行的命令前缀白名单，例如 ls,df,uname,uptime），默认禁止任意命令执行";

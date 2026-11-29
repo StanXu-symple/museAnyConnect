@@ -181,6 +181,7 @@ public class WebConsoleController {
         ConnectorConfig cfg = new ConnectorConfig();
         if (type == ConnectorType.SSH) {
             cfg.setPort(22);
+            cfg.setStrictHostKeyChecking(true);
         }
         profile.setConfig(cfg);
 
@@ -192,6 +193,11 @@ public class WebConsoleController {
     public String editConnector(@PathVariable String id, Model model, RedirectAttributes ra) {
         try {
             ConnectorProfile profile = connectorService.getMasked(id);
+            if (profile.getType() == ConnectorType.SSH
+                    && profile.getConfig() != null
+                    && profile.getConfig().getStrictHostKeyChecking() == null) {
+                profile.getConfig().setStrictHostKeyChecking(true);
+            }
             populateFormModel(model, profile, true);
             return RouteConstants.VIEW_CONNECTOR_FORM;
         } catch (ConnectorException ex) {

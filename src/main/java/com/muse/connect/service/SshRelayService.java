@@ -300,7 +300,12 @@ public class SshRelayService {
         }
 
         Properties sshProps = new Properties();
-        boolean strict = Boolean.TRUE.equals(cfg.getStrictHostKeyChecking());
+        boolean strict = sshAccessPolicy.isStrictHostKeyCheckingEnabled(cfg);
+        if (strict) {
+            // 默认启用 StrictHostKeyChecking=yes，并强制加载该连接器绑定的 OpenSSH known_hosts 公钥
+            sshAccessPolicy.validateKnownHosts(cfg.getKnownHosts(), HttpStatus.BAD_REQUEST);
+            jsch.setKnownHosts(new ByteArrayInputStream(cfg.getKnownHosts().trim().getBytes(StandardCharsets.UTF_8)));
+        }
         sshProps.put(
                 SshRelayConstants.CONFIG_STRICT_HOST_KEY_CHECKING,
                 strict ? SshRelayConstants.VALUE_YES : SshRelayConstants.VALUE_NO

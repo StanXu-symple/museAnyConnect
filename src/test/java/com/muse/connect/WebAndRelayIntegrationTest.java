@@ -291,6 +291,7 @@ class WebAndRelayIntegrationTest {
                             .param("config.port", "22")
                             .param("config.username", "ops")
                             .param("config.password", "pw123")
+                            .param("config.knownHosts", "10.0.0.5 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl")
                             .param("config.allowedCommandPrefixes", "ls,uname,uptime"))
                     .andExpect(status().is3xxRedirection())
                     .andExpect(redirectedUrl("/"));

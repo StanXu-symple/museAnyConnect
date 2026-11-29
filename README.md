@@ -295,7 +295,8 @@ docker run -d --name muse-any-connect -p 8080:8080 -v ./data:/data muse-any-conn
   - `allowedCommandPrefixes`（**必填**，逗号分隔命令前缀白名单，例如 `ls,df,uname,uptime,docker ps`；采用默认拒绝策略，运行时若为空直接返回 `403`，禁止通配符与 `sh`/`bash`/`sudo`/`python`/`find`/`tar` 等高危解释器/提权命令，并拦截 `;`、`&`、`|`、`>`、`<`、`$`、`` ` ``、`\` 及控制字符）；
   - `allowedSftpRoots`（可选，逗号分隔绝对目录白名单，例如 `/var/log/app,/opt/muse/work`；**留空默认禁止全部 SFTP 读写**，禁止 `/`、`/etc`、`/root`、`.ssh` 等系统/敏感路径，且运行时通过远端 `realpath` 二次校验防御符号链接逃逸）；
   - `allowSftpWrite`（默认 `false` 关闭；仅在显式开启且配置了 `allowedSftpRoots` 时允许 SFTP 写入）；
-  - `timeoutMs`、`strictHostKeyChecking`（默认 `false`）。
+  - `strictHostKeyChecking`（**默认 `true` 开启**，防中间人攻击）与 `knownHosts`（开启严格校验时**必填**，填入 `ssh-keyscan -p <端口> <主机>` 获取的目标机 OpenSSH 主机公钥行，例如 `192.168.1.10 ssh-ed25519 AAAA...`）；
+  - `timeoutMs`。
 
 ---
 
