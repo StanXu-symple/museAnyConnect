@@ -5,19 +5,25 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
 
 const (
-	bridgeTokenHeader = "X-Bridge-Token"
-	maxRequestBytes   = 1 << 20 // 限制单次请求体最大 1MB，防止内存放大
+	bridgeTokenHeader    = "X-Bridge-Token"
+	defaultBridgeHost    = "127.0.0.1"
+	defaultBridgePort    = "8081"
+	minBridgeTokenLength = 16
+	maxRequestBytes      = 1 << 20 // 限制单次请求体最大 1MB，防止内存放大
 )
 
 // BridgeServer 封装基于 gotd/td 的 Telegram 个人账号 HTTP 桥接服务。
@@ -82,12 +88,15 @@ func (s *BridgeServer) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "仅支持 POST 方法"})
 			return
 		}
-		if s.token != "" {
-			provided := strings.TrimSpace(r.Header.Get(bridgeTokenHeader))
-			if subtle.ConstantTimeCompare([]byte(s.token), []byte(provided)) != 1 {
-				writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "无效或缺失 X-Bridge-Token 请求头"})
-				return
-			}
+		// 强制默认拒绝（Fail-Closed）：任何情况下未配置有效令牌均不允许放行
+		if len(s.token) < minBridgeTokenLength {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "侧车未配置有效鉴权令牌，拒绝访问"})
+			return
+		}
+		provided := strings.TrimSpace(r.Header.Get(bridgeTokenHeader))
+		if subtle.ConstantTimeCompare([]byte(s.token), []byte(provided)) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "无效或缺失 X-Bridge-Token 请求头"})
+			return
 		}
 		next(w, r)
 	}
@@ -128,14 +137,47 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
-func main() {
-	host := strings.TrimSpace(os.Getenv("TG_BRIDGE_HOST"))
-	port := strings.TrimSpace(os.Getenv("TG_BRIDGE_PORT"))
-	if port == "" {
-		port = "8081"
+// resolveServerConfig 校验并解析侧车监听地址与强制鉴权令牌：
+// 1) 默认且仅允许绑定本机回环地址 127.0.0.1，防止独立运行时误监听 0.0.0.0 暴露到局域网；
+// 2) 强制要求配置不少于 16 位的 TG_BRIDGE_TOKEN，禁止无鉴权启动。
+func resolveServerConfig(rawHost, rawPort, rawToken string) (string, string, error) {
+	host := strings.TrimSpace(rawHost)
+	if host == "" {
+		host = defaultBridgeHost
 	}
-	addr := host + ":" + port
-	token := strings.TrimSpace(os.Getenv("TG_BRIDGE_TOKEN"))
+	if host != defaultBridgeHost {
+		return "", "", fmt.Errorf("TG_BRIDGE_HOST 仅允许绑定本机回环地址 %s（拒绝暴露到局域网/全网卡）: %q", defaultBridgeHost, host)
+	}
+
+	port := strings.TrimSpace(rawPort)
+	if port == "" {
+		port = defaultBridgePort
+	}
+	portNum, err := strconv.Atoi(port)
+	if err != nil || portNum < 1 || portNum > 65535 {
+		return "", "", fmt.Errorf("TG_BRIDGE_PORT 端口号非法: %q", port)
+	}
+
+	token := strings.TrimSpace(rawToken)
+	if token == "" {
+		return "", "", errors.New("必须通过环境变量 TG_BRIDGE_TOKEN 配置高熵鉴权密钥（至少 16 位），禁止无鉴权启动")
+	}
+	if len(token) < minBridgeTokenLength {
+		return "", "", fmt.Errorf("TG_BRIDGE_TOKEN 长度不足（当前 %d 位，至少需要 %d 位）", len(token), minBridgeTokenLength)
+	}
+
+	return net.JoinHostPort(host, strconv.Itoa(portNum)), token, nil
+}
+
+func main() {
+	addr, token, err := resolveServerConfig(
+		os.Getenv("TG_BRIDGE_HOST"),
+		os.Getenv("TG_BRIDGE_PORT"),
+		os.Getenv("TG_BRIDGE_TOKEN"),
+	)
+	if err != nil {
+		log.Fatalf("侧车启动安全校验失败: %v", err)
+	}
 
 	bridge := NewBridgeServer(token)
 	defer bridge.Close()
@@ -153,7 +195,7 @@ func main() {
 	defer stop()
 
 	go func() {
-		log.Printf("Muse Telegram 个人账号桥接服务 (gotd/td) 已启动，监听地址 %s（鉴权令牌启用=%v）", addr, token != "")
+		log.Printf("Muse Telegram 个人账号桥接服务 (gotd/td) 已启动，监听地址 %s（强制 X-Bridge-Token 鉴权）", addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("HTTP 服务异常退出: %v", err)
 		}

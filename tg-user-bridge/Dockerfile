@@ -28,8 +28,8 @@ RUN apk add --no-cache ca-certificates curl \
 
 COPY --from=builder --chown=muse:muse /build/tg-user-bridge /app/tg-user-bridge
 
-ENV TG_BRIDGE_PORT=8081 \
-    TG_BRIDGE_TOKEN=""
+ENV TG_BRIDGE_HOST=127.0.0.1 \
+    TG_BRIDGE_PORT=8081
 
 EXPOSE 8081
 

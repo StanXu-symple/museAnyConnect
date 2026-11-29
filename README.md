@@ -210,17 +210,17 @@ MUSE_API_RATE_LIMIT_RPM=120
 
 ### Telegram 个人账号侧车 (`tg-user-bridge`) 运行与排障说明
 
-- **Docker 部署**：官方镜像已内置 `tg-user-bridge` 二进制并在容器内自动启动（固定监听 `127.0.0.1:8081`），**无需额外部署第二个容器**。出于防 SSRF 约束，侧车通道在策略层与传输层均严格钉死 `http://127.0.0.1:8081` 与固定 `/bridge/*` 路径白名单，禁止连接任意其他本机端口或外部主机。
-- **本机源码开发模式（需 Go 1.25+）**：若本机直接运行 `mvn spring-boot:run`，需另开一个终端启动侧车：
+- **Docker 部署**：官方镜像已内置 `tg-user-bridge` 二进制并在容器内自动启动（固定监听 `127.0.0.1:8081`），若未显式传入 `MUSE_TELEGRAM_BRIDGE_TOKEN`，入口脚本会自动为容器内主服务与侧车同步生成 256-bit 随机临时共享密钥，**无需额外部署第二个容器**。出于防 SSRF 约束，侧车通道在策略层与传输层均严格钉死 `http://127.0.0.1:8081` 与固定 `/bridge/*` 路径白名单，禁止连接任意其他本机端口或外部主机。
+- **本机源码开发模式（需 Go 1.25+）**：若本机直接运行 `mvn spring-boot:run`，需另开一个终端启动侧车；侧车默认且仅允许绑定本机回环 `127.0.0.1:8081`，且**强制要求配置至少 16 位的 `TG_BRIDGE_TOKEN`**（留空将直接拒绝启动，禁止无鉴权运行），并与主服务的 `MUSE_TELEGRAM_BRIDGE_TOKEN` 保持一致：
 
 ```bash
 cd tg-user-bridge
 go mod tidy
-# 默认监听 :8081（无鉴权令牌，适合本机调试）
-go run .
+# 必须配置不少于 16 位的共享鉴权令牌（默认仅监听 127.0.0.1:8081，禁止 0.0.0.0）
+TG_BRIDGE_TOKEN="replace-with-random-secret-32chars" go run .
 
-# 如需指定监听地址、端口或鉴权令牌：
-# TG_BRIDGE_HOST=127.0.0.1 TG_BRIDGE_PORT=8081 TG_BRIDGE_TOKEN=local-dev-token go run .
+# 主服务侧同步携带同一令牌启动：
+# MUSE_TELEGRAM_BRIDGE_TOKEN="replace-with-random-secret-32chars" mvn spring-boot:run
 ```
 
 验证侧车健康状态：
@@ -245,9 +245,9 @@ docker run -d --name muse-any-connect -p 8080:8080 -v ./data:/data muse-any-conn
 
 | 侧车环境变量 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `TG_BRIDGE_HOST` | 空（Docker 内置默认 `127.0.0.1`） | 侧车监听网卡地址 |
-| `TG_BRIDGE_PORT` | `8081` | 侧车 HTTP 监听端口 |
-| `TG_BRIDGE_TOKEN` | `""`（空表示不校验） | 内部共享鉴权密钥；容器内置模式会自动与 `MUSE_TELEGRAM_BRIDGE_TOKEN` 同步 |
+| `TG_BRIDGE_HOST` | `127.0.0.1` | 侧车监听地址；仅允许本机回环 `127.0.0.1`，禁止绑定 `0.0.0.0` 或局域网地址 |
+| `TG_BRIDGE_PORT` | `8081` | 侧车 HTTP 监听端口（与主服务钉死端口 `8081` 一致） |
+| `TG_BRIDGE_TOKEN` | **必填（≥16 位）** | 强制共享鉴权密钥（空值或少于 16 位直接拒绝启动）；Docker 内置模式未配置时由入口脚本自动生成 256-bit 随机临时密钥并同步给主服务 |
 
 - **无需填写 Telegram 官方 DC IP 与 RSA 公钥**：`https://my.telegram.org/apps` 页面展示的 `Production configuration`（如 `149.154.167.50:443`）与 `-----BEGIN RSA PUBLIC KEY-----` 均已内置在 `gotd/td` 官方协议栈中，连接器表单仅需填写 `App api_id` 与 `App api_hash`，**切勿将 `149.154.167.50:443` 填入表单的侧车 HTTP 地址栏**。
 - **网络代理配置**：如果容器/主机无法直连 Telegram MTProto 服务器，请在连接器表单的“代理主机 / 代理端口”中填写 HTTP CONNECT 代理（如 `127.0.0.1` + `7890`）或 SOCKS5 代理（如 `socks5://127.0.0.1` + `1080`）；在 Docker 内访问宿主机代理时，可将代理主机填为 `host.docker.internal`（Linux 需在容器参数中增加 `--add-host=host.docker.internal:host-gateway`）。

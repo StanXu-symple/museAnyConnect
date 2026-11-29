@@ -61,6 +61,12 @@ cleanup() {
 trap cleanup TERM INT
 
 if should_start_embedded_bridge; then
+    # 若未显式指定侧车共享令牌，自动为当前容器生成 256-bit 随机临时密钥并同步给主服务与内置侧车（不打印明文）
+    if [ -z "${TG_BRIDGE_TOKEN:-}" ]; then
+        AUTO_BRIDGE_TOKEN="$(od -An -tx1 -N 32 /dev/urandom | tr -d ' \n')"
+        export TG_BRIDGE_TOKEN="$AUTO_BRIDGE_TOKEN"
+        export MUSE_TELEGRAM_BRIDGE_TOKEN="$AUTO_BRIDGE_TOKEN"
+    fi
     export TG_BRIDGE_HOST="127.0.0.1"
     export TG_BRIDGE_PORT="8081"
     /app/tg-user-bridge &

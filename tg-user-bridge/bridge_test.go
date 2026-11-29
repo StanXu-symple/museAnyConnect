@@ -145,4 +145,48 @@ func TestBridgeHTTPAuthAndHealth(t *testing.T) {
 	if okVal, _ := resp["ok"].(bool); okVal {
 		t.Fatalf("预期 ok=false，实际 true")
 	}
+
+	// 未配置有效令牌的实例必须默认拒绝（Fail-Closed），禁止无鉴权放行
+	unauthBridge := NewBridgeServer("")
+	defer unauthBridge.Close()
+	req4 := httptest.NewRequest(http.MethodPost, "/bridge/me", strings.NewReader(`{}`))
+	rec4 := httptest.NewRecorder()
+	unauthBridge.Handler().ServeHTTP(rec4, req4)
+	if rec4.Code != http.StatusUnauthorized {
+		t.Fatalf("空令牌服务端预期 401 拒绝，实际 %d", rec4.Code)
+	}
+}
+
+func TestResolveServerConfigEnforcesLoopbackAndMandatoryToken(t *testing.T) {
+	// 默认 host 为 127.0.0.1、默认端口 8081，强令牌通过
+	addr, token, err := resolveServerConfig("", "", "0123456789abcdef")
+	if err != nil {
+		t.Fatalf("预期合法配置通过，实际报错: %v", err)
+	}
+	if addr != "127.0.0.1:8081" {
+		t.Fatalf("默认监听地址必须为 127.0.0.1:8081，实际: %s", addr)
+	}
+	if token != "0123456789abcdef" {
+		t.Fatalf("令牌解析不一致: %q", token)
+	}
+
+	// token 为空或长度不足 16 位必须拒绝启动
+	if _, _, err := resolveServerConfig("127.0.0.1", "8081", ""); err == nil {
+		t.Fatalf("空 TG_BRIDGE_TOKEN 应当拒绝启动")
+	}
+	if _, _, err := resolveServerConfig("127.0.0.1", "8081", "short-token"); err == nil {
+		t.Fatalf("过短 TG_BRIDGE_TOKEN 应当拒绝启动")
+	}
+
+	// 禁止监听 0.0.0.0、:: 或任意非 127.0.0.1 地址暴露到局域网
+	for _, badHost := range []string{"0.0.0.0", "::", "192.168.1.10", "localhost"} {
+		if _, _, err := resolveServerConfig(badHost, "8081", "0123456789abcdef"); err == nil {
+			t.Fatalf("预期拒绝非 127.0.0.1 监听地址 %q", badHost)
+		}
+	}
+
+	// 非法端口必须拒绝
+	if _, _, err := resolveServerConfig("127.0.0.1", "abc", "0123456789abcdef"); err == nil {
+		t.Fatalf("非法端口号应当拒绝启动")
+	}
 }
