@@ -110,10 +110,24 @@ const TEMPLATES = {
             body: ''
         },
         {
-            name: '快捷发推 (POST /tweet)',
+            name: '快捷发推 / 图文发帖 (POST /tweet)',
             method: 'POST',
             path: '/api/relay/x/{id}/tweet',
-            body: JSON.stringify({ text: 'Hello from MuseAnyConnect!' }, null, 2)
+            body: JSON.stringify({
+                text: 'Hello from MuseAnyConnect!',
+                mediaIds: [],
+                media: []
+            }, null, 2)
+        },
+        {
+            name: '上传图片获取 mediaId (POST /media)',
+            method: 'POST',
+            path: '/api/relay/x/{id}/media',
+            body: JSON.stringify({
+                dataBase64: 'data:image/png;base64,<在此粘贴图片Base64>',
+                mediaType: 'image/png',
+                altText: '图片说明（可选）'
+            }, null, 2)
         },
         {
             name: '通用 X API 转发 (POST /request)',

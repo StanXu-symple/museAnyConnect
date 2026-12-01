@@ -47,6 +47,22 @@ public final class HttpConstants {
 
     /** JSON 媒体类型 */
     public static final String MIME_APPLICATION_JSON = "application/json";
+    /** 通用二进制流媒体类型 */
+    public static final String MIME_APPLICATION_OCTET_STREAM = "application/octet-stream";
+    /** 图片媒体类型：JPEG */
+    public static final String MIME_IMAGE_JPEG = "image/jpeg";
+    /** 图片媒体类型：JPG 别名（归一化为 image/jpeg） */
+    public static final String MIME_IMAGE_JPG_ALIAS = "image/jpg";
+    /** 图片媒体类型：PNG */
+    public static final String MIME_IMAGE_PNG = "image/png";
+    /** 图片媒体类型：WEBP */
+    public static final String MIME_IMAGE_WEBP = "image/webp";
+    /** 图片媒体类型：GIF */
+    public static final String MIME_IMAGE_GIF = "image/gif";
+    /** 允许上传的 X 图片 MIME 白名单 */
+    public static final java.util.Set<String> ALLOWED_X_IMAGE_MIMES = java.util.Set.of(
+            MIME_IMAGE_JPEG, MIME_IMAGE_PNG, MIME_IMAGE_WEBP, MIME_IMAGE_GIF
+    );
     /** UTF-8 Markdown 媒体类型 */
     public static final String MIME_TEXT_MARKDOWN_UTF8 = "text/markdown;charset=UTF-8";
     /** 网页拉取通用 Accept 头 */

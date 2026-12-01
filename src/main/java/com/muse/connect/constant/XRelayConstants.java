@@ -21,6 +21,8 @@ public final class XRelayConstants {
     public static final String DEFAULT_BASE_URL = "https://api.x.com";
     /** X 网页端默认基础地址 */
     public static final String DEFAULT_WEB_BASE_URL = "https://x.com";
+    /** X 官方媒体上传默认基础地址 */
+    public static final String DEFAULT_UPLOAD_BASE_URL = "https://upload.x.com";
     /** 官方 X 网页客户端内置公共 Bearer Token（配合 auth_token + ct0 使用） */
     public static final String DEFAULT_WEB_BEARER_TOKEN =
             "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
@@ -31,6 +33,7 @@ public final class XRelayConstants {
     /** API 域名标识 */
     public static final String HOST_API_X = "api.x.com";
     public static final String HOST_WEB_X = "x.com";
+    public static final String HOST_UPLOAD_X = "upload.x.com";
     public static final String HOST_ABS_TWIMG = "abs.twimg.com";
     public static final String HOST_API_TWITTER = "api.twitter.com";
     /** 云元数据特殊主机名：GCP */
@@ -50,6 +53,26 @@ public final class XRelayConstants {
     public static final String PATH_WEB_ACCOUNT_SETTINGS = "/i/api/1.1/account/settings.json";
     public static final String PATH_WEB_VERIFY_CREDENTIALS = "/i/api/1.1/account/verify_credentials.json";
     public static final String PATH_WEB_GRAPHQL_PREFIX = "/i/api/graphql/";
+    /** X 网页端（COOKIE_AUTH）分片媒体上传路径（upload.x.com） */
+    public static final String PATH_WEB_MEDIA_UPLOAD = "/i/media/upload.json";
+    /** X 网页端（COOKIE_AUTH）媒体 Alt 文本元数据路径（x.com） */
+    public static final String PATH_WEB_MEDIA_METADATA = "/i/api/1.1/media/metadata/create.json";
+    /** X OAuth 1.0a 分片媒体上传路径（upload.x.com） */
+    public static final String PATH_V1_MEDIA_UPLOAD = "/1.1/media/upload.json";
+    /** X OAuth 1.0a 媒体 Alt 文本元数据路径（upload.x.com） */
+    public static final String PATH_V1_MEDIA_METADATA = "/1.1/media/metadata/create.json";
+    /** X API v2 分片媒体上传初始化路径（api.x.com，OAuth 2.0 User Token） */
+    public static final String PATH_V2_MEDIA_UPLOAD_INIT = "/2/media/upload/initialize";
+    /** X API v2 分片媒体上传路径前缀 */
+    public static final String PATH_V2_MEDIA_UPLOAD_PREFIX = "/2/media/upload/";
+    /** X API v2 分片追加路径后缀 */
+    public static final String PATH_V2_MEDIA_UPLOAD_APPEND_SUFFIX = "/append";
+    /** X API v2 分片完成路径后缀 */
+    public static final String PATH_V2_MEDIA_UPLOAD_FINALIZE_SUFFIX = "/finalize";
+    /** X API v2 媒体状态查询路径 */
+    public static final String PATH_V2_MEDIA_UPLOAD_STATUS = "/2/media/upload";
+    /** X API v2 媒体元数据设置路径 */
+    public static final String PATH_V2_MEDIA_METADATA = "/2/media/metadata";
     public static final String PATH_BOOTSTRAP_PAGE = "/tesla";
     public static final String URL_MIGRATE = "https://x.com/x/migrate";
     public static final String URL_CLIENT_WEB_PREFIX = "https://abs.twimg.com/responsive-web/client-web/";
@@ -123,6 +146,74 @@ public final class XRelayConstants {
     public static final String FIELD_ARTICLE_RICH_CONTENT = "withArticleRichContentState";
     public static final String FIELD_SCREEN_NAME = "screen_name";
     public static final String FIELD_SAFETY_MODE_USER_FIELDS = "withSafetyModeUserFields";
+
+    // =========================================================================
+    // 4.1 媒体上传协议参数、响应键名与安全上限
+    // =========================================================================
+
+    public static final String PARAM_COMMAND = "command";
+    public static final String PARAM_TOTAL_BYTES = "total_bytes";
+    public static final String PARAM_MEDIA_TYPE = "media_type";
+    public static final String PARAM_MEDIA_CATEGORY = "media_category";
+    public static final String PARAM_MEDIA_ID = "media_id";
+    public static final String PARAM_SEGMENT_INDEX = "segment_index";
+    public static final String COMMAND_INIT = "INIT";
+    public static final String COMMAND_APPEND = "APPEND";
+    public static final String COMMAND_FINALIZE = "FINALIZE";
+    public static final String COMMAND_STATUS = "STATUS";
+    public static final String MEDIA_CATEGORY_TWEET_IMAGE = "tweet_image";
+    public static final String MEDIA_CATEGORY_TWEET_GIF = "tweet_gif";
+    public static final String MULTIPART_FIELD_MEDIA = "media";
+    public static final String MULTIPART_PARAM_FILE = "file";
+    public static final String MULTIPART_PARAM_ALT_TEXT = "altText";
+    public static final String UPLOAD_DEFAULT_FILENAME = "upload";
+    public static final String EXT_JPG = ".jpg";
+    public static final String EXT_PNG = ".png";
+    public static final String EXT_WEBP = ".webp";
+    public static final String EXT_GIF = ".gif";
+
+    public static final String FIELD_MEDIA_ID = "media_id";
+    public static final String FIELD_MEDIA_ID_STRING = "media_id_string";
+    public static final String FIELD_MEDIA_IDS = "media_ids";
+    public static final String FIELD_TAGGED_USERS = "tagged_users";
+    public static final String FIELD_ALT_TEXT = "alt_text";
+    public static final String FIELD_METADATA = "metadata";
+    public static final String FIELD_ID = "id";
+    public static final String FIELD_DATA = "data";
+    public static final String FIELD_PROCESSING_INFO = "processing_info";
+    public static final String FIELD_STATE = "state";
+    public static final String FIELD_CHECK_AFTER_SECS = "check_after_secs";
+    public static final String FIELD_EXPIRES_AFTER_SECS = "expires_after_secs";
+    public static final String STATE_PENDING = "pending";
+    public static final String STATE_IN_PROGRESS = "in_progress";
+    public static final String STATE_SUCCEEDED = "succeeded";
+    public static final String STATE_FAILED = "failed";
+
+    public static final String DATA_URI_PREFIX = "data:";
+    public static final String DATA_URI_BASE64_MARKER = ";base64,";
+    public static final String MEDIA_ID_REGEX = "^[0-9]{1,32}$";
+
+    public static final String RESP_MEDIA_ID = "mediaId";
+    public static final String RESP_MEDIA_TYPE = "mediaType";
+    public static final String RESP_SIZE_BYTES = "sizeBytes";
+    public static final String RESP_ALT_TEXT_APPLIED = "altTextApplied";
+    public static final String RESP_EXPIRES_AFTER_SECS = "expiresAfterSecs";
+    public static final String ACTION_MEDIA_UPLOAD = "POST /media/upload";
+
+    /** 单条推文最多附带图片张数 */
+    public static final int MAX_MEDIA_PER_TWEET = 4;
+    /** 静态图片（JPEG/PNG/WEBP）单张最大字节数（5MB） */
+    public static final int MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+    /** 动态 GIF 单张最大字节数（15MB） */
+    public static final int MAX_GIF_BYTES = 15 * 1024 * 1024;
+    /** Base64 原始文本预校验最大字符数（防止解码前 OOM） */
+    public static final int MAX_BASE64_CHARS = 21_000_000;
+    /** 分片上传每片大小（1MB） */
+    public static final int UPLOAD_CHUNK_BYTES = 1024 * 1024;
+    /** 图片 Alt 文本最大字符数 */
+    public static final int MAX_ALT_TEXT_LENGTH = 1000;
+    /** 异步媒体处理最大轮询次数 */
+    public static final int MAX_PROCESSING_POLL_ATTEMPTS = 8;
 
     // =========================================================================
     // 5. x-client-transaction-id 签名解析正则与标记常量

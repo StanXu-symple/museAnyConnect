@@ -13,6 +13,11 @@ server:
 spring:
   application:
     name: muse-any-connect
+  servlet:
+    multipart:
+      # X 图片上限 5MB、GIF 上限 15MB，适当放宽单文件与单请求 multipart 上限
+      max-file-size: 16MB
+      max-request-size: 20MB
   datasource:
     url: ${MUSE_SQLITE_URL:jdbc:sqlite:${muse.data.sqlite-dir}/muse-connect.db?journal_mode=WAL&busy_timeout=5000&synchronous=NORMAL&foreign_keys=ON}
     driver-class-name: org.sqlite.JDBC

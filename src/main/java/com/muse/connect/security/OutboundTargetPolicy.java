@@ -176,9 +176,39 @@ public class OutboundTargetPolicy {
         return URI.create(official);
     }
 
+    /** 校验并解析 X 官方媒体上传基础地址（COOKIE_AUTH / OAUTH1A 恒为 https://upload.x.com，BEARER_TOKEN 恒为 https://api.x.com） */
+    public URI resolveXUploadBaseUri(AuthMode authMode) {
+        if (testLoopbackBaseUri != null) {
+            return testLoopbackBaseUri;
+        }
+        String official = (authMode == AuthMode.BEARER_TOKEN)
+                ? XRelayConstants.DEFAULT_BASE_URL
+                : XRelayConstants.DEFAULT_UPLOAD_BASE_URL;
+        return URI.create(official);
+    }
+
+    /** 校验 HTTP 方法与路径并安全拼装 X 媒体上传请求 URI（严格锁死官方上传端点） */
+    public XTargetUris buildXUploadUris(
+            AuthMode authMode,
+            String method,
+            String rawPath,
+            Map<String, String> queryParams
+    ) {
+        return buildXRequestUrisForBase(resolveXUploadBaseUri(authMode), method, rawPath, queryParams);
+    }
+
     /** 校验 HTTP 方法与路径并安全拼装 X 请求 URI（保证最终 scheme/host/port 与官方端点严格一致） */
     public XTargetUris buildXRequestUris(
             AuthMode authMode,
+            String method,
+            String rawPath,
+            Map<String, String> queryParams
+    ) {
+        return buildXRequestUrisForBase(resolveXBaseUri(authMode), method, rawPath, queryParams);
+    }
+
+    private XTargetUris buildXRequestUrisForBase(
+            URI officialBase,
             String method,
             String rawPath,
             Map<String, String> queryParams
@@ -194,7 +224,6 @@ public class OutboundTargetPolicy {
         }
 
         String normalizedPath = validateAndNormalizePath(rawPath);
-        URI officialBase = resolveXBaseUri(authMode);
         URI baseUri;
         URI fullUri;
         try {

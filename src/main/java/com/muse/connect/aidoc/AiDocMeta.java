@@ -54,11 +54,18 @@ public enum AiDocMeta {
     // 2. 接口端点定义（用于 @AiEndpoint）
     // =========================================================================
 
-    /** X 快捷发推或回复接口：支持 OAuth 1.0a、具备写权限的 OAuth 2.0 User Token 或 Web Cookie (auth_token + ct0) */
+    /** X 快捷发推或回复接口：支持 OAuth 1.0a、具备写权限的 OAuth 2.0 User Token 或 Web Cookie (auth_token + ct0)，支持图文一体与已有 mediaIds */
     EP_X_POST_TWEET(
-            "Post a new tweet (or reply)",
-            "Requires an OAUTH1A profile with Read and Write permissions, an OAuth 2.0 User Access Token with tweet.write scope, or a COOKIE_AUTH (auth_token + ct0) profile.",
+            "Post a new tweet (or reply, with optional images)",
+            "Requires an OAUTH1A profile with Read and Write permissions, an OAuth 2.0 User Access Token with tweet.write scope, or a COOKIE_AUTH (auth_token + ct0) profile. Supports attaching up to 4 images via pre-uploaded mediaIds or inline Base64 media items (or 1 animated GIF).",
             10
+    ),
+
+    /** X 图片上传接口：支持 JSON Base64 与 multipart/form-data，返回可直接传入 /tweet 的 mediaId */
+    EP_X_UPLOAD_MEDIA(
+            "Upload an image to X and return mediaId",
+            "Uploads a JPEG/PNG/WEBP (<= 5MB) or GIF (<= 15MB) image via chunked upload and returns mediaId for POST /tweet. Also accepts multipart/form-data on the same URL with form parts 'file' and optional 'altText'.",
+            15
     ),
 
     /** X 快捷搜索近期推文接口 */
@@ -227,11 +234,26 @@ public enum AiDocMeta {
     /** X 通用转发可选 JSON 请求体（用于 POST/PUT 等写请求） */
     FIELD_X_BODY("Optional JSON request body for POST/PUT", false, ""),
 
-    /** 推文正文内容，必填 */
-    FIELD_X_TWEET_TEXT("Tweet text content", true, "Hello from Muse!"),
+    /** 推文正文内容（若未携带图片则必填） */
+    FIELD_X_TWEET_TEXT("Tweet text content (required unless mediaIds or media is provided)", false, "Hello from Muse!"),
 
     /** 可选回复目标推文的 ID */
     FIELD_X_REPLY_TO_TWEET_ID("Optional tweet ID to reply to", false, ""),
+
+    /** 可选已通过 /media 上传获得的 X mediaId 列表（最多 4 张） */
+    FIELD_X_MEDIA_IDS("Optional list of pre-uploaded X numeric media IDs (up to 4 total images)", false, ""),
+
+    /** 可选内联图片数组（单次请求自动上传并附带到推文，最多 4 张图或 1 张 GIF） */
+    FIELD_X_MEDIA_ITEMS("Optional inline images to upload and attach in one request: [{dataBase64, mediaType?, altText?}]", false, ""),
+
+    /** 待上传图片的 Base64 字符串（兼容 data:image/...;base64,... 前缀），必填 */
+    FIELD_X_MEDIA_BASE64("Base64-encoded image bytes (raw Base64 or data:image/...;base64,... URI)", true, ""),
+
+    /** 可选图片 MIME 类型（image/jpeg、image/png、image/webp、image/gif；省略时自动按文件头探测） */
+    FIELD_X_MEDIA_TYPE("Optional image MIME type (image/jpeg, image/png, image/webp, image/gif); auto-detected if omitted", false, "image/png"),
+
+    /** 可选图片无障碍描述文本（Alt Text，最多 1000 字符） */
+    FIELD_X_MEDIA_ALT_TEXT("Optional accessibility alt text for the image (max 1000 chars)", false, ""),
 
     /** X 推文搜索查询表达式 */
     FIELD_X_SEARCH_QUERY("X search query expression", false, "spring boot"),

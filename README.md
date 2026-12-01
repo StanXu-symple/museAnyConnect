@@ -154,7 +154,7 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
   - 关闭框架自动信任 `X-Forwarded-*`（`server.forward-headers-strategy: none`），仅在直连对端命中 `MUSE_TRUSTED_PROXIES` 时才采信转发头；
   - 全量响应自动下发 `Content-Security-Policy`（CSP）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy`；Cookie 强制 `HttpOnly` + `SameSite=Lax`，在 HTTPS（含受信任代理 `X-Forwarded-Proto: https`）或显式启用 `MUSE_AUTH_FORCE_SECURE_COOKIE=true` 时自动开启 `Secure` 并下发 `Strict-Transport-Security`（HSTS）；所有 Web 变更表单与管理员写操作 API 强制校验 CSRF Token。
 - **纵深防 SSRF 与出站安全锁定（Apache HttpClient 5）**：
-  - **官方 HTTPS 强约束**：X 连接器仅允许直连官方 `https://api.x.com`（`BEARER_TOKEN` / `OAUTH1A`）或 `https://x.com` + `https://abs.twimg.com`（`COOKIE_AUTH`）；Telegram Bot 连接器仅允许直连官方 `https://api.telegram.org`；彻底禁止自定义第三方 `apiBaseUrl`，从根源杜绝把 Bearer / OAuth1 / Cookie / Bot Token 转发到任意目标；
+  - **官方 HTTPS 强约束**：X 连接器仅允许直连官方 `https://api.x.com`、`https://upload.x.com`（`BEARER_TOKEN` / `OAUTH1A`）或 `https://x.com` + `https://upload.x.com` + `https://abs.twimg.com`（`COOKIE_AUTH`）；Telegram Bot 连接器仅允许直连官方 `https://api.telegram.org`；彻底禁止自定义第三方 `apiBaseUrl`，从根源杜绝把 Bearer / OAuth1 / Cookie / Bot Token 转发到任意目标；
   - **本机侧车严格钉死**：Telegram 个人号 `tg-user-bridge` 侧车通道在策略层与传输层双重钉死本机精确端点 `http://127.0.0.1:8081`（不允许 `localhost`、远程主机、任意本机其他端口或任意 `bridgeUrl` 表单/逐请求覆盖），仅允许请求 14 条固定 `/bridge/*` 路径白名单；
   - **传输层防重定向与防 DNS Rebinding**：基于 Apache HttpClient 5 显式 `disableRedirectHandling()` / `disableCookieManagement()` / `disableAuthCaching()`，公网与侧车双连接池严格隔离；公网通道默认强制直连并通过自定义 `SafeDnsResolver` 在 TCP 建连瞬间校验所有解析 IP 均为公网可路由地址（拒绝私网、回环、链路本地 `169.254.0.0/16` 与云元数据地址）；彻底禁止通过连接器表单或请求体传入自定义 `proxyHost`/`proxyPort`（防止借代理探测内网或绕过 `SafeDnsResolver`），如需代理仅支持由运维在服务端静态配置 `MUSE_OUTBOUND_PROXY_URL` / `TG_BRIDGE_PROXY_URL`（同样拦截云元数据地址），且上游响应体限制最大 8MB。
 
@@ -272,7 +272,7 @@ docker run -d --name muse-any-connect -p 8080:8080 -v ./data:/data muse-any-conn
   - **OAuth 2.0 User Access Token (PKCE)**：在 **Settings → User authentication settings** 开启 `Read and write` 与 Callback URI → 记录 `Client ID` → 通过 `https://x.com/i/oauth2/authorize` 授权拿 `code` → 调 `POST https://api.x.com/2/oauth2/token` 换取 `access_token`。
   - **OAuth 1.0a 四元组**：先在 **User authentication settings** 将 **App permissions** 设为 `Read and write` 并保存 → 到 **Keys and tokens** 生成/复制 **Consumer Keys**（API Key & Secret）与 **Access Token and Secret**（确认标注 `Created with Read and Write permissions`，若此前已生成过须点击 **Regenerate**）。
   - **Web Cookie (`auth_token` + `ct0`)**：浏览器登录 `https://x.com` → 按 `F12` 打开开发者工具 → **Application → Storage → Cookies → https://x.com** → 分别复制 `auth_token` 与 `ct0` 的 Value 填入即可。
-- **支持字段**：`bearerToken`、`apiKey`、`apiSecret`、`accessToken`、`accessTokenSecret`、`authToken`、`ct0`、`graphqlQueryIds`、`timeoutMs`（上游端点固定为官方 `https://api.x.com` / `https://x.com`，禁止自定义第三方 `apiBaseUrl` 与连接器级代理）。
+- **支持字段**：`bearerToken`、`apiKey`、`apiSecret`、`accessToken`、`accessTokenSecret`、`authToken`、`ct0`、`graphqlQueryIds`、`timeoutMs`（上游端点固定为官方 `https://api.x.com` / `https://x.com` / `https://upload.x.com`，禁止自定义第三方 `apiBaseUrl` 与连接器级代理）。
 
 ### 4.2 Telegram
 - **认证方式 (`authMode`)**：
@@ -325,11 +325,35 @@ docker run -d --name muse-any-connect -p 8080:8080 -v ./data:/data muse-any-conn
     "body": null
   }
   ```
-- `POST /api/relay/x/{profileId}/tweet` — 快捷发推
+- `POST /api/relay/x/{profileId}/media` — 上传图片到 X 并返回 `mediaId`（支持 JPEG/PNG/WEBP ≤ 5MB、GIF ≤ 15MB，按文件头魔数严格校验；支持 `COOKIE_AUTH`、`OAUTH1A` 与 `BEARER_TOKEN`）
+  - **JSON Base64 方式**（`Content-Type: application/json`，兼容 `data:image/...;base64,...` 前缀）：
+    ```json
+    {
+      "dataBase64": "data:image/png;base64,iVBORw0KGgo...",
+      "mediaType": "image/png",
+      "altText": "可选无障碍图片描述"
+    }
+    ```
+  - **Multipart 文件上传方式**（`Content-Type: multipart/form-data`，同一路径）：
+    ```bash
+    curl -X POST http://localhost:8080/api/relay/x/x-main/media \
+      -H "X-Muse-Key: <your-key>" \
+      -F "file=@photo.jpg" \
+      -F "altText=可选图片描述"
+    ```
+- `POST /api/relay/x/{profileId}/tweet` — 快捷发推（支持纯文本、已有 `mediaIds`、或单次请求内联 `media` Base64 图文一体发帖；最多 4 张静态图或 1 张动态 GIF，支持仅发图片无正文）
   ```json
   {
     "text": "Hello from MuseAnyConnect!",
-    "replyToTweetId": null
+    "replyToTweetId": null,
+    "mediaIds": [],
+    "media": [
+      {
+        "dataBase64": "data:image/png;base64,iVBORw0KGgo...",
+        "mediaType": "image/png",
+        "altText": "可选图片描述"
+      }
+    ]
   }
   ```
 - `GET /api/relay/x/{profileId}/search?query=...&maxResults=10` — 快捷近期推文搜索

@@ -78,8 +78,15 @@ class AiDocIntegrationTest {
             assertThat(ep.summary()).isEqualTo(AiDocMeta.EP_X_POST_TWEET.title());
             assertThat(ep.connectorType()).isEqualTo("X");
             assertThat(ep.bodyFields()).extracting(AiEndpointDescriptor.ParamDescriptor::name)
-                    .containsExactly("text", "replyToTweetId");
+                    .containsExactly("text", "replyToTweetId", "mediaIds", "media");
             assertThat(ep.bodyFields().get(0).description()).isEqualTo(AiDocMeta.FIELD_X_TWEET_TEXT.description());
+        });
+        assertThat(endpoints).anySatisfy(ep -> {
+            assertThat(ep.httpMethod()).isEqualTo("POST");
+            assertThat(ep.path()).isEqualTo("/api/relay/x/{profileId}/media");
+            assertThat(ep.summary()).isEqualTo(AiDocMeta.EP_X_UPLOAD_MEDIA.title());
+            assertThat(ep.bodyFields()).extracting(AiEndpointDescriptor.ParamDescriptor::name)
+                    .containsExactly("dataBase64", "mediaType", "altText");
         });
         // 未标注注解的敏感接口绝不会暴露给 AI
         assertThat(endpoints).noneMatch(ep -> ep.path().contains("/connectors/export"));

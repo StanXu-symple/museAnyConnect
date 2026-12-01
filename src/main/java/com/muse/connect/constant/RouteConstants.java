@@ -74,6 +74,8 @@ public final class RouteConstants {
     public static final String X_REQUEST = "/request";
     /** X 快捷发推子路径 */
     public static final String X_TWEET = "/tweet";
+    /** X 媒体图片上传子路径（支持 JSON Base64 与 multipart/form-data） */
+    public static final String X_MEDIA = "/media";
     /** X 快捷搜索子路径 */
     public static final String X_SEARCH = "/search";
     /** X 按用户名查询资料子路径 */

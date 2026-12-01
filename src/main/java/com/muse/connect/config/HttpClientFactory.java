@@ -11,6 +11,8 @@ import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.SystemDefaultDnsResolver;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.entity.mime.HttpMultipartMode;
+import org.apache.hc.client5.http.entity.mime.MultipartEntityBuilder;
 import org.apache.hc.client5.http.impl.DefaultClientConnectionReuseStrategy;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
@@ -84,7 +86,46 @@ public class HttpClientFactory implements DisposableBean {
             int timeoutMs
     ) throws IOException {
         CloseableHttpClient client = getPublicClient(config);
-        return executeWithClient(client, method, uri, headers, body, contentType, timeoutMs);
+        HttpEntity entity = null;
+        if (body != null) {
+            ContentType ct = StringUtils.hasText(contentType)
+                    ? ContentType.create(contentType, StandardCharsets.UTF_8)
+                    : ContentType.APPLICATION_JSON;
+            entity = new StringEntity(body, ct);
+        }
+        return executeWithClient(client, method, uri, headers, entity, timeoutMs);
+    }
+
+    /**
+     * 通过公网官方通道执行出站 multipart/form-data 二进制分片上传（用于 X 媒体上传 APPEND）。
+     * 复用与 {@link #executePublic} 相同的安全连接池、{@link SafeDnsResolver} 与禁重定向基线。
+     */
+    public OutboundHttpResponse executePublicMultipart(
+            ConnectorConfig config,
+            URI uri,
+            Map<String, String> headers,
+            String fileFieldName,
+            String fileName,
+            String fileContentType,
+            byte[] fileBytes,
+            Map<String, String> textFields,
+            int timeoutMs
+    ) throws IOException {
+        CloseableHttpClient client = getPublicClient(config);
+        MultipartEntityBuilder multipart = MultipartEntityBuilder.create()
+                .setMode(HttpMultipartMode.STRICT);
+        if (textFields != null) {
+            for (Map.Entry<String, String> entry : textFields.entrySet()) {
+                if (StringUtils.hasText(entry.getKey()) && entry.getValue() != null) {
+                    multipart.addTextBody(entry.getKey(), entry.getValue(), ContentType.TEXT_PLAIN.withCharset(StandardCharsets.UTF_8));
+                }
+            }
+        }
+        ContentType binaryType = StringUtils.hasText(fileContentType)
+                ? ContentType.create(fileContentType)
+                : ContentType.APPLICATION_OCTET_STREAM;
+        multipart.addBinaryBody(fileFieldName, fileBytes, binaryType, fileName);
+        return executeWithClient(client, HttpConstants.METHOD_POST, uri, headers, multipart.build(), timeoutMs);
     }
 
     /**
@@ -97,13 +138,15 @@ public class HttpClientFactory implements DisposableBean {
             int timeoutMs
     ) throws IOException {
         targetPolicy.assertPinnedBridgeUri(uri);
+        HttpEntity entity = jsonBody != null
+                ? new StringEntity(jsonBody, ContentType.create(HttpConstants.MIME_APPLICATION_JSON, StandardCharsets.UTF_8))
+                : null;
         return executeWithClient(
                 bridgeClient,
                 HttpConstants.METHOD_POST,
                 uri,
                 headers,
-                jsonBody,
-                HttpConstants.MIME_APPLICATION_JSON,
+                entity,
                 timeoutMs
         );
     }
@@ -195,8 +238,7 @@ public class HttpClientFactory implements DisposableBean {
             String method,
             URI uri,
             Map<String, String> headers,
-            String body,
-            String contentType,
+            HttpEntity entity,
             int timeoutMs
     ) throws IOException {
         int safeTimeout = Math.max(1000, timeoutMs);
@@ -212,15 +254,15 @@ public class HttpClientFactory implements DisposableBean {
         if (headers != null) {
             for (Map.Entry<String, String> entry : headers.entrySet()) {
                 if (StringUtils.hasText(entry.getKey()) && entry.getValue() != null) {
+                    if (entity != null && HttpConstants.HEADER_CONTENT_TYPE.equalsIgnoreCase(entry.getKey())) {
+                        continue;
+                    }
                     reqBuilder.addHeader(entry.getKey(), entry.getValue());
                 }
             }
         }
-        if (body != null) {
-            ContentType ct = StringUtils.hasText(contentType)
-                    ? ContentType.create(contentType, StandardCharsets.UTF_8)
-                    : ContentType.APPLICATION_JSON;
-            reqBuilder.setEntity(new StringEntity(body, ct));
+        if (entity != null) {
+            reqBuilder.setEntity(entity);
         }
 
         ClassicHttpRequest request = reqBuilder.build();

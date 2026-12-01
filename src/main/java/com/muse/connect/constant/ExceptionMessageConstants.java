@@ -223,8 +223,37 @@ public final class ExceptionMessageConstants {
     // 4. X (Twitter) 中转与签名异常消息
     // =========================================================================
 
-    /** 推文正文必填 */
-    public static final String X_TWEET_TEXT_REQUIRED = "Tweet text is required";
+    /** 推文正文或媒体至少提供一项 */
+    public static final String X_TWEET_TEXT_REQUIRED = "Tweet text or media is required";
+    /** X 媒体图片数据缺失 */
+    public static final String X_MEDIA_DATA_REQUIRED = "Image file or dataBase64 is required";
+    /** X 媒体 Base64 编码格式非法 */
+    public static final String X_MEDIA_INVALID_BASE64 = "Invalid Base64 image data";
+    /** X 媒体不支持的图片类型或文件头魔数不合法 */
+    public static final String X_MEDIA_UNSUPPORTED_TYPE =
+            "Unsupported image format; only JPEG, PNG, WEBP and GIF with valid image headers are allowed";
+    /** X 媒体声明的 mediaType 与实际图片内容不一致 */
+    public static final String X_MEDIA_TYPE_MISMATCH_FMT =
+            "Declared mediaType '%s' does not match actual image content '%s'";
+    /** X 媒体文件超过大小上限模板 */
+    public static final String X_MEDIA_TOO_LARGE_FMT =
+            "Image size exceeds limit (%d bytes max for %s)";
+    /** X 单条推文媒体数量超过上限 */
+    public static final String X_MEDIA_COUNT_EXCEEDED = "At most 4 images can be attached to a single tweet";
+    /** X 单条推文禁止混发 GIF 与其他图片 */
+    public static final String X_MEDIA_GIF_MIX_FORBIDDEN = "An animated GIF cannot be combined with other media in a single tweet";
+    /** X mediaId 格式非法 */
+    public static final String X_MEDIA_ID_INVALID = "Invalid mediaId; expected numeric X media ID";
+    /** X 图片 Alt 文本超长 */
+    public static final String X_MEDIA_ALT_TEXT_TOO_LONG = "Image altText must be <= 1000 characters";
+    /** X 媒体上传初始化未返回 media_id */
+    public static final String X_MEDIA_UPLOAD_NO_ID = "X media upload did not return a media ID";
+    /** X 媒体异步处理失败 */
+    public static final String X_MEDIA_PROCESSING_FAILED = "X media processing failed on upstream server";
+    /** X 媒体异步处理超时 */
+    public static final String X_MEDIA_PROCESSING_TIMEOUT = "X media processing timed out";
+    /** X 媒体 multipart 文件读取失败 */
+    public static final String X_MEDIA_READ_FAILED = "Failed to read uploaded image file";
     /** 搜索关键字必填 */
     public static final String X_SEARCH_QUERY_REQUIRED = "Search query is required";
     /** 用户名必填 */
