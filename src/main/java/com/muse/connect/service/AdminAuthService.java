@@ -97,6 +97,10 @@ public class AdminAuthService {
         return Duration.ofMinutes(properties.getSessionTtlMinutes());
     }
 
+    public Duration getRememberMeTtl() {
+        return Duration.ofDays(properties.getRememberMeDays());
+    }
+
     public int activeSessionCount() {
         purgeExpiredSessions(Instant.now());
         return sessions.size();
@@ -110,6 +114,10 @@ public class AdminAuthService {
     }
 
     public AuthResult authenticate(String username, String password, String clientIp) {
+        return authenticate(username, password, clientIp, false);
+    }
+
+    public AuthResult authenticate(String username, String password, String clientIp, boolean rememberMe) {
         if (!enabled) {
             return AuthResult.invalid();
         }
@@ -129,7 +137,7 @@ public class AdminAuthService {
 
         if (userMatch && passMatch) {
             loginFailureGuard.reset(ipKey);
-            AdminSession session = createSession(adminUsername);
+            AdminSession session = createSession(adminUsername, rememberMe);
             return AuthResult.success(session);
         }
 
@@ -154,7 +162,8 @@ public class AdminAuthService {
             sessions.remove(sessionId, session);
             return Optional.empty();
         }
-        session.touch(now, getSessionTtl());
+        Duration activeTtl = session.rememberMe() ? getRememberMeTtl() : getSessionTtl();
+        session.touch(now, activeTtl);
         return Optional.of(session);
     }
 
@@ -171,15 +180,24 @@ public class AdminAuthService {
         return constantTimeEquals(session.csrfToken(), providedToken.trim());
     }
 
-    private AdminSession createSession(String username) {
+    private AdminSession createSession(String username, boolean rememberMe) {
         Instant now = Instant.now();
         purgeExpiredSessions(now);
         evictOldestIfAtCapacity();
 
-        Duration ttl = getSessionTtl();
-        Duration absoluteTtl = ttl.multipliedBy(2);
-        if (absoluteTtl.compareTo(Duration.ofHours(24)) < 0) {
-            absoluteTtl = Duration.ofHours(24);
+        Duration ttl;
+        Duration absoluteTtl;
+        if (rememberMe) {
+            Duration rememberTtl = getRememberMeTtl();
+            Duration baseTtl = getSessionTtl();
+            ttl = rememberTtl.compareTo(baseTtl) >= 0 ? rememberTtl : baseTtl;
+            absoluteTtl = ttl;
+        } else {
+            ttl = getSessionTtl();
+            absoluteTtl = ttl.multipliedBy(2);
+            if (absoluteTtl.compareTo(Duration.ofHours(24)) < 0) {
+                absoluteTtl = Duration.ofHours(24);
+            }
         }
 
         String id = randomUrlToken(32);
@@ -190,7 +208,8 @@ public class AdminAuthService {
                 csrf,
                 now,
                 now.plus(absoluteTtl),
-                new AtomicReference<>(now.plus(ttl))
+                new AtomicReference<>(now.plus(ttl)),
+                rememberMe
         );
         sessions.put(id, session);
         return session;
@@ -247,8 +266,20 @@ public class AdminAuthService {
             String csrfToken,
             Instant createdAt,
             Instant absoluteExpiresAt,
-            AtomicReference<Instant> idleExpiresAt
+            AtomicReference<Instant> idleExpiresAt,
+            boolean rememberMe
     ) {
+        public AdminSession(
+                String id,
+                String username,
+                String csrfToken,
+                Instant createdAt,
+                Instant absoluteExpiresAt,
+                AtomicReference<Instant> idleExpiresAt
+        ) {
+            this(id, username, csrfToken, createdAt, absoluteExpiresAt, idleExpiresAt, false);
+        }
+
         public boolean isExpired(Instant now) {
             return !now.isBefore(absoluteExpiresAt) || !now.isBefore(idleExpiresAt.get());
         }

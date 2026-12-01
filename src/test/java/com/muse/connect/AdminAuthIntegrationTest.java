@@ -90,11 +90,18 @@ class AdminAuthIntegrationTest {
 
         mockMvc.perform(get("/login"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("data/init/credentials.properties")))
+                .andExpect(content().string(containsString("请输入管理员账号")))
+                .andExpect(content().string(containsString("请输入登录密码")))
+                .andExpect(content().string(containsString("name=\"rememberMe\"")))
+                .andExpect(content().string(containsString("保持登录状态")))
                 .andExpect(content().string(containsString("localStorage.removeItem('muse_any_connect_login_cache_v1')")))
+                .andExpect(content().string(not(containsString("credentials.properties"))))
+                .andExpect(content().string(not(containsString("data/init"))))
+                .andExpect(content().string(not(containsString("默认 admin"))))
+                .andExpect(content().string(not(containsString("SQLite"))))
                 .andExpect(content().string(not(containsString("id=\"rememberCredentials\""))))
                 .andExpect(content().string(not(containsString("localStorage.setItem"))))
-                .andExpect(content().string(not(containsString("环境变量安全注入"))));
+                .andExpect(content().string(not(containsString("环境变量"))));
 
         mockMvc.perform(get("/playground"))
                 .andExpect(status().is3xxRedirection())
@@ -159,6 +166,24 @@ class AdminAuthIntegrationTest {
         String setCookie = loginResult.getResponse().getHeader(HttpHeaders.SET_COOKIE);
         assertThat(setCookie).isNotNull();
         assertThat(setCookie).contains("MUSE_SESSION=", "HttpOnly", "SameSite=Lax");
+        assertThat(setCookie).doesNotContain("Max-Age=");
+
+        // 勾选保持登录状态时下发受控长效 HttpOnly Cookie
+        MvcResult rememberLoginResult = mockMvc.perform(post("/login")
+                        .with(req -> {
+                            req.setRemoteAddr("198.51.100.21");
+                            return req;
+                        })
+                        .param("username", creds.username())
+                        .param("password", creds.password())
+                        .param("rememberMe", "true"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/"))
+                .andReturn();
+        String rememberSetCookie = rememberLoginResult.getResponse().getHeader(HttpHeaders.SET_COOKIE);
+        assertThat(rememberSetCookie).isNotNull();
+        assertThat(rememberSetCookie).contains("MUSE_SESSION=", "HttpOnly", "SameSite=Lax", "Max-Age=604800");
+
         String sessionId = extractCookieValue(setCookie, RelayAuthFilter.SESSION_COOKIE_NAME);
         Cookie sessionCookie = new Cookie(RelayAuthFilter.SESSION_COOKIE_NAME, sessionId);
 

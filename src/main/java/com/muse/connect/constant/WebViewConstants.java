@@ -37,6 +37,7 @@ public final class WebViewConstants {
     public static final String ATTR_AI_MARKDOWN = "aiMarkdown";
     public static final String ATTR_NEXT = "next";
     public static final String ATTR_USERNAME = "username";
+    public static final String ATTR_REMEMBER_ME = "rememberMe";
     public static final String ATTR_MESSAGE = "message";
     public static final String ATTR_ERROR = "error";
 

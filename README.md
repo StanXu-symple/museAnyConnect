@@ -120,7 +120,8 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
 | `muse.data.log-dir` | `MUSE_LOG_DIR` | `${MUSE_DATA_DIR}/logs` | 应用滚动日志文件目录 |
 | `spring.datasource.url` | `MUSE_SQLITE_URL` | `jdbc:sqlite:${muse.data.sqlite-dir}/muse-connect.db?...` | 可选：自定义完整 SQLite JDBC 连接串 |
 | `muse.auth.username` | `MUSE_ADMIN_USERNAME` | `admin` | 首次生成 `credentials.properties` 时的默认管理员账号（密码与初始 API Key 不再支持硬编码或环境变量注入） |
-| `muse.auth.session-ttl-minutes` | `MUSE_AUTH_SESSION_TTL_MINUTES` | `720` | 管理员登录会话有效期（分钟，默认 12 小时） |
+| `muse.auth.session-ttl-minutes` | `MUSE_AUTH_SESSION_TTL_MINUTES` | `720` | 管理员默认会话空闲有效期（分钟，默认 12 小时；未勾选保持登录时下发浏览器会话级 Cookie） |
+| `muse.auth.remember-me-days` | `MUSE_AUTH_REMEMBER_ME_DAYS` | `7` | 登录页勾选“保持登录状态”时的长效 `HttpOnly` 会话有效期（天数，范围 `1~30`） |
 | `muse.auth.max-failed-attempts` | `MUSE_AUTH_MAX_FAILED_ATTEMPTS` | `5` | 单个 IP 连续登录失败触发锁定的阈值 |
 | `muse.auth.lockout-minutes` | `MUSE_AUTH_LOCKOUT_MINUTES` | `15` | 触发防爆破锁定后的冷却时间（分钟） |
 | `muse.auth.allow-raw-export` | `MUSE_ALLOW_RAW_EXPORT` | `false` | 默认禁止导出含明文凭据的连接器 JSON；仅在临时迁移备份时显式设为 `true` 开启 |
@@ -152,7 +153,7 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
   - 管理员密码在启动期读取后立即在内存派生为 PBKDF2-HMAC-SHA256 摘要并清除明文；托管 API Key 仅在 SQLite 存储随机盐 + SHA-256 摘要（明文仅签发/轮换时展示一次）；
   - 内置独立分桶的按 IP 防爆破锁定（`/login` 与 `/api/**` 独立计数）与纯 JDK 有界内存令牌桶限流（返回 `429` 与 `Retry-After` / `X-RateLimit-*`）；
   - 关闭框架自动信任 `X-Forwarded-*`（`server.forward-headers-strategy: none`），仅在直连对端命中 `MUSE_TRUSTED_PROXIES` 时才采信转发头；
-  - 全量响应自动下发 `Content-Security-Policy`（CSP）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy`；Cookie 强制 `HttpOnly` + `SameSite=Lax`，在 HTTPS（含受信任代理 `X-Forwarded-Proto: https`）或显式启用 `MUSE_AUTH_FORCE_SECURE_COOKIE=true` 时自动开启 `Secure` 并下发 `Strict-Transport-Security`（HSTS）；所有 Web 变更表单与管理员写操作 API 强制校验 CSRF Token。
+  - 全量响应自动下发 `Content-Security-Policy`（CSP）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy`；公开登录页不暴露任何服务端文件路径、默认账号或数据库配置明细；Cookie 强制 `HttpOnly` + `SameSite=Lax`（未勾选“保持登录状态”时使用关闭浏览器即失效的会话级 Cookie，勾选时下发受控长效 `HttpOnly` Cookie，严禁在前端 `localStorage` 缓存明文凭据），在 HTTPS（含受信任代理 `X-Forwarded-Proto: https`）或显式启用 `MUSE_AUTH_FORCE_SECURE_COOKIE=true` 时自动开启 `Secure` 并下发 `Strict-Transport-Security`（HSTS）；所有 Web 变更表单与管理员写操作 API 强制校验 CSRF Token。
 - **纵深防 SSRF 与出站安全锁定（Apache HttpClient 5）**：
   - **官方 HTTPS 强约束**：X 连接器仅允许直连官方 `https://api.x.com`、`https://upload.x.com`（`BEARER_TOKEN` / `OAUTH1A`）或 `https://x.com` + `https://upload.x.com` + `https://abs.twimg.com`（`COOKIE_AUTH`）；Telegram Bot 连接器仅允许直连官方 `https://api.telegram.org`；彻底禁止自定义第三方 `apiBaseUrl`，从根源杜绝把 Bearer / OAuth1 / Cookie / Bot Token 转发到任意目标；
   - **本机侧车严格钉死**：Telegram 个人号 `tg-user-bridge` 侧车通道在策略层与传输层双重钉死本机精确端点 `http://127.0.0.1:8081`（不允许 `localhost`、远程主机、任意本机其他端口或任意 `bridgeUrl` 表单/逐请求覆盖），仅允许请求 14 条固定 `/bridge/*` 路径白名单；

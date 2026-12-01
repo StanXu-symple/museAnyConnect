@@ -14,6 +14,8 @@ public class AuthProperties {
 
     private String username = SecurityConstants.DEFAULT_ADMIN_USERNAME;
     private int sessionTtlMinutes = 720;
+    /** 勾选“保持登录状态”时的长效 HttpOnly 会话有效期天数（默认 7 天） */
+    private int rememberMeDays = 7;
     private int maxFailedAttempts = 5;
     private int lockoutMinutes = 15;
     private int maxSessions = 64;
@@ -36,6 +38,14 @@ public class AuthProperties {
 
     public void setSessionTtlMinutes(int sessionTtlMinutes) {
         this.sessionTtlMinutes = clamp(sessionTtlMinutes, 5, 43200, 720);
+    }
+
+    public int getRememberMeDays() {
+        return rememberMeDays;
+    }
+
+    public void setRememberMeDays(int rememberMeDays) {
+        this.rememberMeDays = clamp(rememberMeDays, 1, 30, 7);
     }
 
     public int getMaxFailedAttempts() {

@@ -76,6 +76,8 @@ muse:
     # 首次初始化生成凭据文件时的默认管理员用户名（管理员随机密码持久化在 ${muse.data.init-dir}/credentials.properties；API Key 全部由控制台 /api-keys 手动签发）
     username: ${MUSE_ADMIN_USERNAME:admin}
     session-ttl-minutes: ${MUSE_AUTH_SESSION_TTL_MINUTES:720}
+    # 勾选“保持登录状态”时的长效 HttpOnly 会话有效天数
+    remember-me-days: ${MUSE_AUTH_REMEMBER_ME_DAYS:7}
     max-failed-attempts: ${MUSE_AUTH_MAX_FAILED_ATTEMPTS:5}
     lockout-minutes: ${MUSE_AUTH_LOCKOUT_MINUTES:15}
     # 默认关闭明文凭据导出，仅在临时迁移备份时显式开启 MUSE_ALLOW_RAW_EXPORT=true

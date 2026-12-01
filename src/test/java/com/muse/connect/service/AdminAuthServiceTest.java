@@ -104,6 +104,29 @@ class AdminAuthServiceTest {
         assertThat(service.resolveSession(s3.id())).isPresent();
     }
 
+    @Test
+    void supportsRememberMeExtendedSessionTtlWhileKeepingStandardSessionShort(@TempDir Path tempInitDir) throws Exception {
+        Path file = tempInitDir.resolve("credentials.properties");
+        Files.writeString(file, "admin.username=admin\nadmin.password=StrongTestPass!2026\n", StandardCharsets.UTF_8);
+
+        AuthProperties props = new AuthProperties();
+        props.setSessionTtlMinutes(30);
+        props.setRememberMeDays(14);
+
+        BootstrapCredentialsManager manager = new BootstrapCredentialsManager(tempInitDir, "admin");
+        AdminAuthService service = new AdminAuthService(props, manager);
+
+        AdminSession standard = service.authenticate("admin", "StrongTestPass!2026", "10.0.0.10", false).session();
+        AdminSession remembered = service.authenticate("admin", "StrongTestPass!2026", "10.0.0.11", true).session();
+
+        assertThat(standard).isNotNull();
+        assertThat(standard.rememberMe()).isFalse();
+        assertThat(remembered).isNotNull();
+        assertThat(remembered.rememberMe()).isTrue();
+        assertThat(remembered.idleExpiresAt().get()).isAfter(standard.idleExpiresAt().get().plusSeconds(86400 * 10L));
+        assertThat(remembered.absoluteExpiresAt()).isAfter(standard.absoluteExpiresAt().plusSeconds(86400 * 10L));
+    }
+
     private Properties loadProps(Path file) throws Exception {
         Properties props = new Properties();
         try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {

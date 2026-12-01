@@ -54,6 +54,7 @@ public class AuthController {
             return RouteConstants.REDIRECT_PREFIX + resolveNext(next);
         }
         model.addAttribute(WebViewConstants.ATTR_NEXT, resolveNext(next));
+        model.addAttribute(WebViewConstants.ATTR_REMEMBER_ME, false);
         if (loggedOut != null) {
             model.addAttribute(WebViewConstants.ATTR_MESSAGE, WebViewConstants.MSG_LOGGED_OUT);
         }
@@ -68,6 +69,7 @@ public class AuthController {
     public String doLogin(
             @RequestParam(defaultValue = RouteConstants.EMPTY) String username,
             @RequestParam(defaultValue = RouteConstants.EMPTY) String password,
+            @RequestParam(defaultValue = RouteConstants.DEFAULT_FALSE) boolean rememberMe,
             @RequestParam(required = false) String next,
             HttpServletRequest request,
             HttpServletResponse response,
@@ -80,24 +82,32 @@ public class AuthController {
         // 使先前可能存在的会话 Cookie 失效，防止会话固定攻击
         RelayAuthFilter.extractSessionCookie(request).ifPresent(adminAuthService::invalidateSession);
 
-        AuthResult result = adminAuthService.authenticate(username, password, clientIpResolver.resolveClientIp(request));
+        AuthResult result = adminAuthService.authenticate(
+                username,
+                password,
+                clientIpResolver.resolveClientIp(request),
+                rememberMe
+        );
         String safeNext = resolveNext(next);
 
         if (result.status() == AuthResult.Status.SUCCESS && result.session() != null) {
             boolean secureCookie = adminAuthService.isForceSecureCookie() || clientIpResolver.isSecureRequest(request);
-            ResponseCookie cookie = ResponseCookie.from(RelayAuthFilter.SESSION_COOKIE_NAME, result.session().id())
+            ResponseCookie.ResponseCookieBuilder cookieBuilder = ResponseCookie
+                    .from(RelayAuthFilter.SESSION_COOKIE_NAME, result.session().id())
                     .httpOnly(true)
                     .secure(secureCookie)
                     .path(RouteConstants.ROOT)
-                    .sameSite(SecurityConstants.COOKIE_SAME_SITE_LAX)
-                    .maxAge(adminAuthService.getSessionTtl())
-                    .build();
-            response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+                    .sameSite(SecurityConstants.COOKIE_SAME_SITE_LAX);
+            if (rememberMe) {
+                cookieBuilder.maxAge(adminAuthService.getRememberMeTtl());
+            }
+            response.addHeader(HttpHeaders.SET_COOKIE, cookieBuilder.build().toString());
             return RouteConstants.REDIRECT_PREFIX + safeNext;
         }
 
         model.addAttribute(WebViewConstants.ATTR_NEXT, safeNext);
         model.addAttribute(WebViewConstants.ATTR_USERNAME, username);
+        model.addAttribute(WebViewConstants.ATTR_REMEMBER_ME, rememberMe);
         if (result.status() == AuthResult.Status.LOCKED_OUT) {
             response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
             response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(result.retryAfterSeconds()));
