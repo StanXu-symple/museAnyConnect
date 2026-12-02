@@ -68,6 +68,27 @@ class SecurityGuardsUnitTest {
 
         assertThat(proxyResolver.resolveClientIp(proxiedReq)).isEqualTo("203.0.113.9");
         assertThat(proxyResolver.isSecureRequest(proxiedReq)).isTrue();
+
+        // 验证反向代理域名场景下的对外基础地址解析：直连伪造转发头被忽略，受信任反代还原 https://域名
+        spoofedReq.setScheme("http");
+        spoofedReq.setServerName("127.0.0.1");
+        spoofedReq.setServerPort(8080);
+        spoofedReq.addHeader("X-Forwarded-Host", "evil.example.com");
+        assertThat(directResolver.resolveBaseUrl(spoofedReq, false)).isEqualTo("http://127.0.0.1:8080");
+
+        proxiedReq.setScheme("http");
+        proxiedReq.setServerName("127.0.0.1");
+        proxiedReq.setServerPort(18080);
+        proxiedReq.addHeader("X-Forwarded-Host", "muse.stantech.us.ci");
+        assertThat(proxyResolver.resolveBaseUrl(proxiedReq, false)).isEqualTo("https://muse.stantech.us.ci");
+
+        // Nginx 仅透传 Host 头且启用 forceHttps 时，自动升级协议并剥离默认 80 端口
+        MockHttpServletRequest hostOnlyProxyReq = new MockHttpServletRequest();
+        hostOnlyProxyReq.setRemoteAddr("172.17.0.1");
+        hostOnlyProxyReq.setScheme("http");
+        hostOnlyProxyReq.setServerName("muse.stantech.us.ci");
+        hostOnlyProxyReq.setServerPort(80);
+        assertThat(directResolver.resolveBaseUrl(hostOnlyProxyReq, true)).isEqualTo("https://muse.stantech.us.ci");
     }
 
     @Test

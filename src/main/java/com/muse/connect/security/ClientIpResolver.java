@@ -1,10 +1,12 @@
 package com.muse.connect.security;
 
 import com.muse.connect.config.ApiSecurityProperties;
+import com.muse.connect.constant.RouteConstants;
 import com.muse.connect.constant.SecurityConstants;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 /**
  * 抗伪造客户端真实 IP 与协议解析器。
@@ -26,7 +28,7 @@ public class ClientIpResolver {
         if (!StringUtils.hasText(remoteAddr)) {
             return SecurityConstants.UNKNOWN_CLIENT_IP;
         }
-        if (trustedProxyMatcher.isEmpty() || !trustedProxyMatcher.matches(remoteAddr)) {
+        if (!isTrustedProxyPeer(remoteAddr)) {
             return remoteAddr;
         }
 
@@ -55,15 +57,60 @@ public class ClientIpResolver {
             return true;
         }
         String remoteAddr = normalize(request.getRemoteAddr());
-        if (trustedProxyMatcher.isEmpty() || !trustedProxyMatcher.matches(remoteAddr)) {
+        if (!isTrustedProxyPeer(remoteAddr)) {
             return false;
         }
-        String proto = request.getHeader(SecurityConstants.HEADER_X_FORWARDED_PROTO);
-        if (!StringUtils.hasText(proto)) {
-            return false;
-        }
-        String firstProto = proto.split(SecurityConstants.COMMA)[0].trim();
+        String firstProto = extractFirstHeaderToken(request.getHeader(SecurityConstants.HEADER_X_FORWARDED_PROTO));
         return SecurityConstants.SCHEME_HTTPS.equalsIgnoreCase(firstProto);
+    }
+
+    /**
+     * 解析当前请求对外公开的基础 URL（不含末尾斜杠）。
+     * 当请求经过受信任反向代理或显式开启强制 HTTPS 时，安全还原 https 协议与原始 Host，
+     * 避免因 {@code server.forward-headers-strategy=none} 将文档地址降级渲染为 {@code http://}。
+     */
+    public String resolveBaseUrl(HttpServletRequest request, boolean forceHttps) {
+        ServletUriComponentsBuilder builder = ServletUriComponentsBuilder.fromContextPath(request);
+        String remoteAddr = normalize(request.getRemoteAddr());
+        if (isTrustedProxyPeer(remoteAddr)) {
+            String forwardedHost = extractFirstHeaderToken(request.getHeader(SecurityConstants.HEADER_X_FORWARDED_HOST));
+            if (StringUtils.hasText(forwardedHost) && forwardedHost.matches(SecurityConstants.SAFE_FORWARDED_HOST_REGEX)) {
+                applyHostAndOptionalPort(builder, forwardedHost);
+            }
+        }
+        if (forceHttps || isSecureRequest(request)) {
+            builder.scheme(SecurityConstants.SCHEME_HTTPS);
+            int currentPort = builder.build().getPort();
+            if (currentPort == 80 || currentPort == 443) {
+                builder.port(-1);
+            }
+        }
+        return builder.build().toUriString();
+    }
+
+    private boolean isTrustedProxyPeer(String remoteAddr) {
+        return StringUtils.hasText(remoteAddr)
+                && !trustedProxyMatcher.isEmpty()
+                && trustedProxyMatcher.matches(remoteAddr);
+    }
+
+    private String extractFirstHeaderToken(String headerVal) {
+        if (!StringUtils.hasText(headerVal)) {
+            return RouteConstants.EMPTY;
+        }
+        return headerVal.split(SecurityConstants.COMMA)[0].trim();
+    }
+
+    private void applyHostAndOptionalPort(ServletUriComponentsBuilder builder, String hostHeader) {
+        int lastColon = hostHeader.lastIndexOf(':');
+        int ipv6CloseBracket = hostHeader.lastIndexOf(']');
+        if (lastColon > 0 && lastColon > ipv6CloseBracket) {
+            String hostPart = hostHeader.substring(0, lastColon);
+            int port = Integer.parseInt(hostHeader.substring(lastColon + 1));
+            builder.host(hostPart).port(port);
+        } else {
+            builder.host(hostHeader).port(-1);
+        }
     }
 
     private String normalize(String raw) {

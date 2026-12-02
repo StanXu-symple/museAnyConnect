@@ -1,6 +1,7 @@
 package com.muse.connect;
 
 import com.muse.connect.TestCredentialsHelper.Credentials;
+import com.muse.connect.config.ApiSecurityProperties;
 import com.muse.connect.config.AuthProperties;
 import com.muse.connect.config.RelayAuthFilter;
 import com.muse.connect.constant.SecurityConstants;
@@ -59,6 +60,9 @@ class AdminAuthIntegrationTest {
 
     @Autowired
     private AuthProperties authProperties;
+
+    @Autowired
+    private ApiSecurityProperties securityProperties;
 
     @Test
     void protectsWebAndApiWithLoginCsrfRateLimitAndApiKey() throws Exception {
@@ -315,6 +319,16 @@ class AdminAuthIntegrationTest {
             assertThat(forcedSetCookie).contains("HttpOnly", "SameSite=Lax", "Secure");
         } finally {
             authProperties.setForceSecureCookie(previousForceSecure);
+        }
+        // 4. 关闭 allowCloudflareInsights 时，CSP 自动切换为纯同源严格策略
+        boolean previousAllowCf = securityProperties.isAllowCloudflareInsights();
+        securityProperties.setAllowCloudflareInsights(false);
+        try {
+            mockMvc.perform(get("/login"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string(SecurityConstants.HEADER_CSP, SecurityConstants.VALUE_CSP_STRICT));
+        } finally {
+            securityProperties.setAllowCloudflareInsights(previousAllowCf);
         }
     }
 

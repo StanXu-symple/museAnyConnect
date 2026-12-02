@@ -57,6 +57,10 @@ public final class SecurityConstants {
     public static final String HEADER_X_FORWARDED_FOR = "X-Forwarded-For";
     /** 反向代理协议请求头 */
     public static final String HEADER_X_FORWARDED_PROTO = "X-Forwarded-Proto";
+    /** 反向代理原始主机请求头 */
+    public static final String HEADER_X_FORWARDED_HOST = "X-Forwarded-Host";
+    /** 受信任代理转发 Host 头合法格式正则（主机名/IPv4/IPv6 与可选端口，防 CRLF 与路径注入） */
+    public static final String SAFE_FORWARDED_HOST_REGEX = "^(\\[[0-9a-fA-F:]+\\]|[a-zA-Z0-9.-]+)(:[0-9]{1,5})?$";
     /** HTTPS 协议标识 */
     public static final String SCHEME_HTTPS = "https";
     /** 限流上限响应头（每分钟最大请求数） */
@@ -78,10 +82,16 @@ public final class SecurityConstants {
     public static final String VALUE_SAME_ORIGIN = "same-origin";
     /** 内容安全策略响应头名称 */
     public static final String HEADER_CSP = "Content-Security-Policy";
-    /** 内容安全策略响应头值（仅允许同源资源与连接，禁止外部脚本、插件、iframe 嵌套与外站表单提交） */
-    public static final String VALUE_CSP =
+    /** 严格纯同源内容安全策略响应头值（完全禁止任何外部脚本与连接） */
+    public static final String VALUE_CSP_STRICT =
             "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
                     + "img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; "
+                    + "form-action 'self'; frame-ancestors 'none'";
+    /** 默认内容安全策略响应头值（保持同源与表单限制，同时兼容 Cloudflare 代理自动注入的 Web Analytics 脚本与信标） */
+    public static final String VALUE_CSP =
+            "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; "
+                    + "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                    + "connect-src 'self' https://cloudflareinsights.com; object-src 'none'; base-uri 'self'; "
                     + "form-action 'self'; frame-ancestors 'none'";
     /** HSTS 强制 HTTPS 传输安全响应头名称 */
     public static final String HEADER_HSTS = "Strict-Transport-Security";

@@ -6,6 +6,8 @@ import com.muse.connect.constant.HttpConstants;
 import com.muse.connect.constant.RouteConstants;
 import com.muse.connect.model.ApiKeyScope;
 import com.muse.connect.security.ApiAccess;
+import com.muse.connect.security.ClientIpResolver;
+import com.muse.connect.service.AdminAuthService;
 import com.muse.connect.service.ApiKeyService.AuthenticatedPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.MediaType;
@@ -14,7 +16,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.util.Map;
 import java.util.Set;
@@ -31,9 +32,17 @@ public class AiDocController {
     private static final MediaType TEXT_MARKDOWN_UTF8 = MediaType.parseMediaType(HttpConstants.MIME_TEXT_MARKDOWN_UTF8);
 
     private final AiDocService aiDocService;
+    private final ClientIpResolver clientIpResolver;
+    private final AdminAuthService adminAuthService;
 
-    public AiDocController(AiDocService aiDocService) {
+    public AiDocController(
+            AiDocService aiDocService,
+            ClientIpResolver clientIpResolver,
+            AdminAuthService adminAuthService
+    ) {
         this.aiDocService = aiDocService;
+        this.clientIpResolver = clientIpResolver;
+        this.adminAuthService = adminAuthService;
     }
 
     @GetMapping(value = RouteConstants.AI_LLMS_TXT, produces = HttpConstants.MIME_TEXT_MARKDOWN_UTF8)
@@ -41,7 +50,7 @@ public class AiDocController {
             @RequestParam(defaultValue = RouteConstants.DEFAULT_FALSE) boolean onlyActive,
             HttpServletRequest request
     ) {
-        String baseUrl = ServletUriComponentsBuilder.fromCurrentContextPath().build().toUriString();
+        String baseUrl = clientIpResolver.resolveBaseUrl(request, adminAuthService.isForceSecureCookie());
         String markdown = aiDocService.renderMarkdown(baseUrl, onlyActive, resolveAllowedProfiles(request));
         return ResponseEntity.ok()
                 .contentType(TEXT_MARKDOWN_UTF8)
@@ -53,7 +62,7 @@ public class AiDocController {
             @RequestParam(defaultValue = RouteConstants.DEFAULT_FALSE) boolean onlyActive,
             HttpServletRequest request
     ) {
-        String baseUrl = ServletUriComponentsBuilder.fromCurrentContextPath().build().toUriString();
+        String baseUrl = clientIpResolver.resolveBaseUrl(request, adminAuthService.isForceSecureCookie());
         return aiDocService.buildCatalog(baseUrl, onlyActive, resolveAllowedProfiles(request));
     }
 

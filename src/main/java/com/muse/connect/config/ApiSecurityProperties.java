@@ -26,6 +26,8 @@ public class ApiSecurityProperties {
     private int defaultKeyTtlDays = 90;
     /** 轮换 API Key 时旧密钥自动保留的宽限期（小时，0 表示立即吊销旧密钥） */
     private int rotationGraceHours = 24;
+    /** 是否在 CSP 中放行 Cloudflare 代理自动注入的 Web Analytics 脚本（默认开启以兼容 Cloudflare 域名接入） */
+    private boolean allowCloudflareInsights = true;
 
     public String getAllowedCidrs() {
         return allowedCidrs;
@@ -97,6 +99,14 @@ public class ApiSecurityProperties {
             return;
         }
         this.rotationGraceHours = Math.min(720, rotationGraceHours);
+    }
+
+    public boolean isAllowCloudflareInsights() {
+        return allowCloudflareInsights;
+    }
+
+    public void setAllowCloudflareInsights(boolean allowCloudflareInsights) {
+        this.allowCloudflareInsights = allowCloudflareInsights;
     }
 
     private int clamp(int value, int min, int max, int fallback) {

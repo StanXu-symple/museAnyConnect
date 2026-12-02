@@ -58,17 +58,20 @@ public class RelayAuthFilter extends OncePerRequestFilter {
     private final ApiKeyService apiKeyService;
     private final ClientIpResolver clientIpResolver;
     private final ApiRoutePolicy apiRoutePolicy;
+    private final ApiSecurityProperties securityProperties;
 
     public RelayAuthFilter(
             AdminAuthService adminAuthService,
             ApiKeyService apiKeyService,
             ClientIpResolver clientIpResolver,
-            ApiRoutePolicy apiRoutePolicy
+            ApiRoutePolicy apiRoutePolicy,
+            ApiSecurityProperties securityProperties
     ) {
         this.adminAuthService = adminAuthService;
         this.apiKeyService = apiKeyService;
         this.clientIpResolver = clientIpResolver;
         this.apiRoutePolicy = apiRoutePolicy;
+        this.securityProperties = securityProperties;
     }
 
     @Override
@@ -263,7 +266,10 @@ public class RelayAuthFilter extends OncePerRequestFilter {
         response.setHeader(SecurityConstants.HEADER_CONTENT_TYPE_OPTIONS, SecurityConstants.VALUE_NOSNIFF);
         response.setHeader(SecurityConstants.HEADER_FRAME_OPTIONS, SecurityConstants.VALUE_DENY);
         response.setHeader(SecurityConstants.HEADER_REFERRER_POLICY, SecurityConstants.VALUE_SAME_ORIGIN);
-        response.setHeader(SecurityConstants.HEADER_CSP, SecurityConstants.VALUE_CSP);
+        String cspValue = securityProperties.isAllowCloudflareInsights()
+                ? SecurityConstants.VALUE_CSP
+                : SecurityConstants.VALUE_CSP_STRICT;
+        response.setHeader(SecurityConstants.HEADER_CSP, cspValue);
         if (adminAuthService.isForceSecureCookie() || clientIpResolver.isSecureRequest(request)) {
             response.setHeader(SecurityConstants.HEADER_HSTS, SecurityConstants.VALUE_HSTS);
         }

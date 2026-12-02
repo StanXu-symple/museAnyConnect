@@ -135,6 +135,7 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
 | `muse.security.lockout-minutes` | `MUSE_API_LOCKOUT_MINUTES` | `15` | API 防爆破锁定冷却时间（分钟） |
 | `muse.security.default-key-ttl-days` | `MUSE_API_DEFAULT_KEY_TTL_DAYS` | `90` | 控制台签发 API Key 的默认有效期天数（`0` 表示不过期） |
 | `muse.security.rotation-grace-hours` | `MUSE_API_ROTATION_GRACE_HOURS` | `24` | 平滑轮换 API Key 时旧密钥自动保留的宽限小时数（`0` 表示立即吊销旧密钥） |
+| `muse.security.allow-cloudflare-insights` | `MUSE_CSP_ALLOW_CLOUDFLARE_INSIGHTS` | `true` | 是否在 `Content-Security-Policy` 中放行 Cloudflare 代理自动注入的 Web Analytics 脚本与信标（设为 `false` 则切换为纯同源严格策略） |
 | `muse.relay.telegram-bridge-url` | `MUSE_TELEGRAM_BRIDGE_URL` | `http://127.0.0.1:8081` | Telegram 个人账号 `gotd/td` 侧车服务固定地址；出于防 SSRF 强制钉死为本机 `http://127.0.0.1:8081`（不允许修改主机、端口或表单/逐请求覆盖） |
 | `muse.relay.telegram-bridge-token` | `MUSE_TELEGRAM_BRIDGE_TOKEN` | `""` | 可选：调用侧车时附带的 `X-Bridge-Token` 共享鉴权密钥（容器内置侧车会自动同步该值） |
 | `muse.relay.outbound-proxy-url` | `MUSE_OUTBOUND_PROXY_URL` | `""` | 可选：运维级静态出站代理地址（如 `http://<代理主机>:<端口>`；留空严格直连并走 `SafeDnsResolver`；禁止通过连接器表单或 API 传入自定义代理） |
@@ -153,8 +154,8 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
   - **连接器配置静态加密与数据卷权限收紧**：SQLite `connector_profile.config_json` 在落盘前自动经 AES-256-GCM 加密（按条随机 96-bit IV + 绑定 `profileId` 作为 AAD，兼容并自动加密升级旧版明文记录）；容器启用 `umask 077`，且应用启动期自动将 `data/`、`init/`、`sqlite/`、`logs/` 收紧为 `0700`，将数据库主文件、WAL/SHM 与日志文件收紧为 `0600`；明文导出开关 `MUSE_ALLOW_RAW_EXPORT` 默认关闭（`false`）；
   - 管理员密码在启动期读取后立即在内存派生为 PBKDF2-HMAC-SHA256 摘要并清除明文；托管 API Key 仅在 SQLite 存储随机盐 + SHA-256 摘要（明文仅签发/轮换时展示一次）；
   - 内置独立分桶的按 IP 防爆破锁定（`/login` 与 `/api/**` 独立计数）与纯 JDK 有界内存令牌桶限流（返回 `429` 与 `Retry-After` / `X-RateLimit-*`）；
-  - 关闭框架自动信任 `X-Forwarded-*`（`server.forward-headers-strategy: none`），仅在直连对端命中 `MUSE_TRUSTED_PROXIES` 时才采信转发头；
-  - 全量响应自动下发 `Content-Security-Policy`（CSP）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy`；公开登录页不暴露任何服务端文件路径、默认账号或数据库配置明细；Cookie 强制 `HttpOnly` + `SameSite=Lax`（未勾选“保持登录状态”时使用关闭浏览器即失效的会话级 Cookie，勾选时下发受控长效 `HttpOnly` Cookie，严禁在前端 `localStorage` 缓存明文凭据），在 HTTPS（含受信任代理 `X-Forwarded-Proto: https`）或显式启用 `MUSE_AUTH_FORCE_SECURE_COOKIE=true` 时自动开启 `Secure` 并下发 `Strict-Transport-Security`（HSTS）；所有 Web 变更表单与管理员写操作 API 强制校验 CSRF Token。
+  - 关闭框架自动信任 `X-Forwarded-*`（`server.forward-headers-strategy: none`），仅在直连对端命中 `MUSE_TRUSTED_PROXIES` 时才采信转发头；同时启用嵌入式 Tomcat 相对路径重定向（`server.tomcat.use-relative-redirects: true`），确保在 Cloudflare / Nginx 等反向代理 HTTPS 终止场景下返回纯相对路径 `Location`（如 `/`、`/login`），避免重定向降级为 `http://` 触发 CSP `form-action 'self'` 拦截；
+  - 全量响应自动下发 `Content-Security-Policy`（CSP，默认兼容 Cloudflare Web Analytics 自动注入脚本，可通过 `MUSE_CSP_ALLOW_CLOUDFLARE_INSIGHTS=false` 切回纯同源严格模式）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy`；公开登录页不暴露任何服务端文件路径、默认账号或数据库配置明细；Cookie 强制 `HttpOnly` + `SameSite=Lax`（未勾选“保持登录状态”时使用关闭浏览器即失效的会话级 Cookie，勾选时下发受控长效 `HttpOnly` Cookie，严禁在前端 `localStorage` 缓存明文凭据），在 HTTPS（含受信任代理 `X-Forwarded-Proto: https`）或显式启用 `MUSE_AUTH_FORCE_SECURE_COOKIE=true` 时自动开启 `Secure` 并下发 `Strict-Transport-Security`（HSTS）；所有 Web 变更表单与管理员写操作 API 强制校验 CSRF Token。
 - **纵深防 SSRF 与出站安全锁定（Apache HttpClient 5）**：
   - **官方 HTTPS 强约束**：X 连接器仅允许直连官方 `https://api.x.com`、`https://upload.x.com`（`BEARER_TOKEN` / `OAUTH1A`）或 `https://x.com` + `https://upload.x.com` + `https://abs.twimg.com`（`COOKIE_AUTH`）；Telegram Bot 连接器仅允许直连官方 `https://api.telegram.org`；彻底禁止自定义第三方 `apiBaseUrl`，从根源杜绝把 Bearer / OAuth1 / Cookie / Bot Token 转发到任意目标；
   - **本机侧车严格钉死**：Telegram 个人号 `tg-user-bridge` 侧车通道在策略层与传输层双重钉死本机精确端点 `http://127.0.0.1:8081`（不允许 `localhost`、远程主机、任意本机其他端口或任意 `bridgeUrl` 表单/逐请求覆盖），仅允许请求 14 条固定 `/bridge/*` 路径白名单；

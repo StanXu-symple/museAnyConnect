@@ -42,7 +42,15 @@ class SaveRedirectRegressionTest {
         Credentials creds = TestCredentialsHelper.read(credentialsManager);
 
         try {
-            // 1. 使用初始化配置文件自动生成的管理员凭据登录获取会话 Cookie
+            // 0. 未登录访问首页时必须下发纯相对路径 Location（避免反向代理 HTTPS 终止后拼接出 http:// 绝对地址）
+            HttpResponse<String> unauthHomeResp = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertThat(unauthHomeResp.statusCode()).isEqualTo(302);
+            assertThat(unauthHomeResp.headers().firstValue("location")).contains("/login");
+
+            // 1. 使用初始化配置文件自动生成的管理员凭据登录获取会话 Cookie，且重定向必须为相对路径 "/"（防止违反 CSP form-action 'self'）
             String loginBody = "username=" + enc(creds.username()) + "&password=" + enc(creds.password());
             HttpResponse<String> loginResp = client.send(
                     HttpRequest.newBuilder(URI.create(base + "/login"))
@@ -52,6 +60,7 @@ class SaveRedirectRegressionTest {
                     HttpResponse.BodyHandlers.ofString()
             );
             assertThat(loginResp.statusCode()).isEqualTo(302);
+            assertThat(loginResp.headers().firstValue("location")).contains("/");
             String museCookie = loginResp.headers().firstValue("set-cookie").orElseThrow().split(";", 2)[0];
 
             // 2. 打开 /connectors/new?type=X 页面获取 CSRF 令牌
@@ -89,8 +98,9 @@ class SaveRedirectRegressionTest {
             assertThat(saveResp.statusCode()).isEqualTo(302);
 
             String location = saveResp.headers().firstValue("location").orElseThrow();
+            assertThat(location).isEqualTo("/");
             assertThat(location).doesNotContain(";jsessionid=");
-            URI targetUri = location.startsWith("http") ? URI.create(location) : URI.create(base + location);
+            URI targetUri = URI.create(base + location);
 
             StringBuilder cookieHeader = new StringBuilder(museCookie);
             List<String> saveSetCookies = saveResp.headers().allValues("set-cookie");

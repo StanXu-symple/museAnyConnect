@@ -191,6 +191,9 @@ docker run -d \
      MUSE_AUTH_FORCE_SECURE_COOKIE=true
      ```
    - 修改 `.env` 后执行 `docker compose --project-directory /home/docker/museAnyConnect up -d` 即可生效。
+3. **接入 Cloudflare CDN 代理说明**：
+   - 应用已内置启用相对路径重定向（`server.tomcat.use-relative-redirects: true`）并默认兼容 Cloudflare 自动注入的 Web Analytics 脚本（可通过 `MUSE_CSP_ALLOW_CLOUDFLARE_INSIGHTS=false` 关闭）。
+   - 若源站 Nginx 已配置 SSL 证书，建议在 Cloudflare 控制台 **SSL/TLS → 概述** 中将加密模式设为 **完全（Full）** 或 **完全（严格 / Full strict）**，避免使用 `Flexible` 明文回源。
 
 ---
 

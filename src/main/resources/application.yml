@@ -6,6 +6,8 @@ server:
     session:
       tracking-modes: cookie
   tomcat:
+    # 启用 RFC 7231 相对路径重定向（如 Location: /），避免反向代理 HTTPS 终止场景下拼接出 http:// 绝对地址触发 CSP form-action 'self' 拦截
+    use-relative-redirects: true
     threads:
       max: 32
       min-spare: 4
@@ -72,6 +74,8 @@ muse:
     default-key-ttl-days: ${MUSE_API_DEFAULT_KEY_TTL_DAYS:90}
     # 平滑轮换 API Key 时旧密钥自动保留的宽限小时数（0 表示立即吊销旧密钥）
     rotation-grace-hours: ${MUSE_API_ROTATION_GRACE_HOURS:24}
+    # 是否在 CSP 中放行 Cloudflare 代理自动注入的 Web Analytics 脚本与信标（默认开启）
+    allow-cloudflare-insights: ${MUSE_CSP_ALLOW_CLOUDFLARE_INSIGHTS:true}
   auth:
     # 首次初始化生成凭据文件时的默认管理员用户名（管理员随机密码持久化在 ${muse.data.init-dir}/credentials.properties；API Key 全部由控制台 /api-keys 手动签发）
     username: ${MUSE_ADMIN_USERNAME:admin}

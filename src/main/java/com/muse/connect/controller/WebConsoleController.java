@@ -17,6 +17,7 @@ import com.muse.connect.model.ConnectorProfile;
 import com.muse.connect.model.ConnectorType;
 import com.muse.connect.model.RelayResponse;
 import com.muse.connect.repository.RelayActivityBuffer;
+import com.muse.connect.security.ClientIpResolver;
 import com.muse.connect.service.AdminAuthService;
 import com.muse.connect.service.ApiKeyService;
 import com.muse.connect.service.ApiKeyService.CreateApiKeyRequest;
@@ -24,6 +25,7 @@ import com.muse.connect.service.ApiKeyService.IssuedApiKey;
 import com.muse.connect.service.ApiKeyService.RotatedApiKey;
 import com.muse.connect.service.ConnectorException;
 import com.muse.connect.service.ConnectorService;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -37,7 +39,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
-import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.util.List;
 
@@ -55,6 +56,7 @@ public class WebConsoleController {
     private final ApiKeyService apiKeyService;
     private final ApiSecurityProperties securityProperties;
     private final AiDocService aiDocService;
+    private final ClientIpResolver clientIpResolver;
 
     public WebConsoleController(
             ConnectorService connectorService,
@@ -63,7 +65,8 @@ public class WebConsoleController {
             AdminAuthService adminAuthService,
             ApiKeyService apiKeyService,
             ApiSecurityProperties securityProperties,
-            AiDocService aiDocService
+            AiDocService aiDocService,
+            ClientIpResolver clientIpResolver
     ) {
         this.connectorService = connectorService;
         this.activityBuffer = activityBuffer;
@@ -72,6 +75,7 @@ public class WebConsoleController {
         this.apiKeyService = apiKeyService;
         this.securityProperties = securityProperties;
         this.aiDocService = aiDocService;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @GetMapping(RouteConstants.ROOT)
@@ -325,8 +329,12 @@ public class WebConsoleController {
     }
 
     @GetMapping(RouteConstants.WEB_AI_DOCS)
-    public String aiDocs(@RequestParam(defaultValue = RouteConstants.DEFAULT_FALSE) boolean onlyActive, Model model) {
-        String baseUrl = ServletUriComponentsBuilder.fromCurrentContextPath().build().toUriString();
+    public String aiDocs(
+            @RequestParam(defaultValue = RouteConstants.DEFAULT_FALSE) boolean onlyActive,
+            HttpServletRequest request,
+            Model model
+    ) {
+        String baseUrl = clientIpResolver.resolveBaseUrl(request, adminAuthService.isForceSecureCookie());
         String llmsUrl = baseUrl + RouteConstants.API_AI_LLMS_TXT_FULL
                 + (onlyActive ? RouteConstants.QUERY_ONLY_ACTIVE_TRUE : RouteConstants.EMPTY);
         model.addAttribute(WebViewConstants.ATTR_ONLY_ACTIVE, onlyActive);
