@@ -28,6 +28,7 @@ museAnyConnect/
 ├── .github/workflows/
 │   └── docker-publish.yml           # GitHub Actions 自动测试、构建并推送 GHCR 多架构镜像
 ├── AGENTS.md                        # 全局项目约定与 AI 协作规范
+├── DEPLOY.md                        # 生产部署与 kejilion.sh 运维完整手册
 ├── Dockerfile                       # 多阶段轻量级 JDK 17 镜像构建配置
 ├── .dockerignore                    # Docker 构建上下文忽略规则
 ├── docker-compose.yml               # 基于 GHCR 镜像的 Docker Compose 部署模板
@@ -168,14 +169,30 @@ java -Xms32m -Xmx128m -jar target/muse-any-connect-0.1.0-SNAPSHOT.jar
    - 同时生成 `main`、`sha-<commit>` 以及语义化版本标签。
    - 容器启动时由 `docker-entrypoint.sh` 自动以后台非 root 进程拉起内置 `tg-user-bridge`（仅监听容器内回环 `127.0.0.1:8081`，不对外暴露），**单条 `docker run` 即可直接支持 Telegram 个人账号 MTProto 登录与全能力**。
 
-#### 方式一：单条 `docker run` 直接拉取运行（推荐）
+#### 方式一：基于 `kejilion.sh` 一键脚本部署（生产推荐，支持交互选择挂载卷与免提示升级）
+
+详细完整手册请参阅 [DEPLOY.md](DEPLOY.md)。本项目已入驻定制版 `kejilion.sh` 应用市场，首次安装时支持交互式指定任意宿主机数据卷目录（或直接接管已有存量数据目录），升级时自动复用原挂载路径无需重复填写：
+
+```bash
+# 海外服务器下载脚本（中国大陆服务器将 raw.githubusercontent.com 前加 https://gh.kejilion.pro/ 并替换为 cn/kejilion.sh）
+curl -fsSL -o ~/kejilion.sh https://raw.githubusercontent.com/StanXu-symple/sh/stanxu/kejilion.sh
+chmod +x ~/kejilion.sh && cp -f ~/kejilion.sh /usr/local/bin/k 2>/dev/null || true
+
+# 启动专属管理面板（首次安装按提示选择对外端口与宿主机 /data 挂载目录；更新选 2 自动复用）
+bash ~/kejilion.sh museAnyConnect
+
+# 或通过环境变量执行非交互式平滑升级
+KJ_APP_NONINTERACTIVE=1 KJ_APP_ACTION=update bash ~/kejilion.sh museAnyConnect
+```
+
+#### 方式二：单条 `docker run` 直接拉取运行
 
 ```bash
 docker pull ghcr.io/stanxu-symple/museanyconnect:latest
 
 docker run -d \
   --name muse-any-connect \
-  -p 8080:8080 \
+  -p 18080:8080 \
   -v ~/museAnyConnect/data:/data \
   --restart unless-stopped \
   ghcr.io/stanxu-symple/museanyconnect:latest
@@ -188,9 +205,9 @@ docker run -d \
 
 > **自动权限适配**：容器入口脚本会在启动时自动创建 `/data/init`（`0700`）、`/data/sqlite` 与 `/data/logs` 并修正挂载目录属主为非 root 用户 `muse`（UID `10001`），随后自动降权以 `muse` 身份同时启动内置 `tg-user-bridge` 与 Java 主进程，Linux 宿主机直接挂载本地目录也无需手动 `chown`。
 
-#### 方式二：Docker Compose 部署
+#### 方式三：Docker Compose 部署
 
-项目自带的 `docker-compose.yml` 已配置单容器一体化镜像与 `${MUSE_HOST_DATA_DIR:-./data}:/data` 数据卷挂载：
+项目自带的 `docker-compose.yml` 已支持 `IMAGE_REF`、`HOST_PORT`（默认回退 `SERVER_PORT`）与 `${MUSE_HOST_DATA_DIR:-./data}:/data` 数据卷挂载：
 
 ```bash
 docker compose pull

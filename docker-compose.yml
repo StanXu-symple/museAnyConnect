@@ -1,16 +1,18 @@
 services:
   # 单镜像一体化服务（内置 Java 主服务与 Telegram 个人账号 MTProto gotd/td 侧车）
   muse-any-connect:
-    image: ghcr.io/stanxu-symple/museanyconnect:latest
+    image: ${IMAGE_REF:-ghcr.io/stanxu-symple/museanyconnect:latest}
     build:
       context: .
     container_name: muse-any-connect
     restart: unless-stopped
     ports:
-      - "${SERVER_PORT:-8080}:${SERVER_PORT:-8080}"
+      # 优先读取 HOST_PORT 映射宿主机对外端口，未设置时回退至 SERVER_PORT 保持向后兼容
+      - "${HOST_PORT:-${SERVER_PORT:-8080}}:${SERVER_PORT:-8080}"
     volumes:
       - "${MUSE_HOST_DATA_DIR:-./data}:/data"
     environment:
+      TZ: ${TZ:-Asia/Shanghai}
       SERVER_PORT: ${SERVER_PORT:-8080}
       MUSE_DATA_DIR: /data
       MUSE_ADMIN_USERNAME: ${MUSE_ADMIN_USERNAME:-admin}
