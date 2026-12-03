@@ -343,4 +343,166 @@ class XClientTransactionIdProviderTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void recoversFrom403ByRefreshingGraphqlQueryIdAndTransactionId() throws Exception {
+        AtomicInteger bootstrapCount = new AtomicInteger();
+        AtomicInteger mainJsFetches = new AtomicInteger();
+        AtomicInteger settingsCalls = new AtomicInteger();
+        AtomicReference<String> firstCreateTid = new AtomicReference<>();
+        AtomicReference<String> retryCreateTid = new AtomicReference<>();
+        AtomicReference<String> retryCreateBody = new AtomicReference<>();
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+        try {
+            server.createContext("/tesla", exchange -> {
+                bootstrapCount.incrementAndGet();
+                String html = """
+                        <html><head>
+                        <meta name="twitter-site-verification" content="%s" />
+                        <script src="/responsive-web/client-web/ondemand.s.1234567a.js"></script>
+                        <script src="/responsive-web/client-web/main.abc1234a.js"></script>
+                        </head><body>
+                        <svg id="loading-x-anim-0"><g><path d="M0 0"></path><path d="%s"></path></g></svg>
+                        <svg id="loading-x-anim-1"><g><path d="M0 0"></path><path d="%s"></path></g></svg>
+                        </body></html>
+                        """.formatted(SAMPLE_VK_B64, SAMPLE_ANIM_PATH, SAMPLE_ANIM_PATH);
+                byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "text/html");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
+            });
+            server.createContext("/responsive-web/client-web/ondemand.s.1234567a.js", exchange -> {
+                byte[] bytes = SAMPLE_SIGNING_JS.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/javascript");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
+            });
+            server.createContext("/responsive-web/client-web/main.abc1234a.js", exchange -> {
+                int fetch = mainJsFetches.incrementAndGet();
+                // 模拟首次扫描返回已下线的旧 queryId（触发 403），强制刷新时返回轮换后的新 queryId
+                String qid = (fetch == 1) ? "deprecated403Qid" : "freshAfter403Qid";
+                String js = "e.exports={queryId:\"" + qid + "\",operationName:\"CreateTweet\",operationType:\"mutation\","
+                        + "metadata:{featureSwitches:[\"switch_from_403_refresh\"]}}";
+                byte[] bytes = js.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/javascript");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
+            });
+            server.createContext("/i/api/graphql/deprecated403Qid/CreateTweet", exchange -> {
+                firstCreateTid.set(exchange.getRequestHeaders().getFirst("x-client-transaction-id"));
+                byte[] err = "{\"errors\":[{\"message\":\"Forbidden\",\"code\":200}]}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(403, err.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(err);
+                }
+            });
+            server.createContext("/i/api/graphql/staleCustomQid/CreateTweet", exchange -> {
+                byte[] err = "{\"errors\":[{\"message\":\"Forbidden\",\"code\":200}]}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(403, err.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(err);
+                }
+            });
+            server.createContext("/i/api/graphql/freshAfter403Qid/CreateTweet", exchange -> {
+                retryCreateTid.set(exchange.getRequestHeaders().getFirst("x-client-transaction-id"));
+                retryCreateBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                byte[] ok = "{\"data\":{\"create_tweet\":{\"tweet_results\":{\"result\":{\"rest_id\":\"403200\"}}}}}"
+                        .getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, ok.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(ok);
+                }
+            });
+            server.createContext("/i/api/1.1/account/settings.json", exchange -> {
+                int call = settingsCalls.incrementAndGet();
+                if (call == 1) {
+                    byte[] err = "{\"errors\":[{\"message\":\"Forbidden\"}]}".getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(403, err.length);
+                    try (OutputStream os = exchange.getResponseBody()) {
+                        os.write(err);
+                    }
+                    return;
+                }
+                byte[] ok = "{\"screen_name\":\"recovered_after_403\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, ok.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(ok);
+                }
+            });
+            server.start();
+
+            ObjectMapper mapper = new ObjectMapper();
+            AppProperties props = new AppProperties();
+            OutboundTargetPolicy policy = new OutboundTargetPolicy(props);
+            policy.setTestLoopbackBaseUri(URI.create(baseUrl));
+            HttpClientFactory factory = new HttpClientFactory(policy);
+            try {
+                RelayActivityBuffer buffer = new RelayActivityBuffer(props);
+                XClientTransactionIdProvider provider = new XClientTransactionIdProvider(mapper, factory, policy);
+
+                ConnectorProfile profile = new ConnectorProfile();
+                profile.setId("x-403-recover");
+                profile.setName("403 Recover");
+                profile.setType(ConnectorType.X);
+                profile.setAuthMode(AuthMode.COOKIE_AUTH);
+                profile.setEnabled(true);
+                ConnectorConfig cfg = new ConnectorConfig();
+                cfg.setAuthToken("mock-auth-token");
+                cfg.setCt0("mock-ct0");
+                profile.setConfig(cfg);
+
+                ConnectorService stubService = new ConnectorService(null, buffer, null, null, null, policy, null) {
+                    @Override
+                    public ConnectorProfile getEnabledProfile(String id, ConnectorType expectedType) {
+                        return profile;
+                    }
+                };
+                XRelayService relayService = new XRelayService(stubService, factory, props, mapper, buffer, provider, policy);
+
+                // 1. 动态解析模式下遇到 403 时，自动强制刷新 queryId、featureSwitches 与 x-client-transaction-id 并恢复 200
+                RelayResponse tweetResp = relayService.postTweet("x-403-recover", "Recover from 403!", null);
+                assertThat(tweetResp.success()).isTrue();
+                assertThat(tweetResp.statusCode()).isEqualTo(200);
+                assertThat(tweetResp.data().toString()).contains("403200");
+                assertThat(firstCreateTid.get()).isNotBlank();
+                assertThat(retryCreateTid.get()).isNotBlank().isNotEqualTo(firstCreateTid.get());
+                assertThat(retryCreateBody.get())
+                        .contains("\"queryId\":\"freshAfter403Qid\"")
+                        .contains("\"switch_from_403_refresh\":false");
+                assertThat(mainJsFetches.get()).isEqualTo(2);
+                assertThat(bootstrapCount.get()).isEqualTo(2);
+
+                // 2. 即使手工填写的自定义 queryId 日后过期返回 403，也能自动降级使用前端最新动态 queryId 自愈
+                cfg.setGraphqlQueryIds("CreateTweet=staleCustomQid");
+                RelayResponse customFallbackResp = relayService.postTweet("x-403-recover", "Recover stale custom!", null);
+                assertThat(customFallbackResp.success()).isTrue();
+                assertThat(customFallbackResp.statusCode()).isEqualTo(200);
+
+                // 3. 普通网页接口遇到 403 时，同样刷新 x-client-transaction-id 重试一次并直接恢复 200（无需退回 verify_credentials）
+                cfg.setGraphqlQueryIds(null);
+                RelayResponse testResp = relayService.test(profile);
+                assertThat(testResp.success()).isTrue();
+                assertThat(testResp.statusCode()).isEqualTo(200);
+                assertThat(testResp.data().toString()).contains("recovered_after_403");
+                assertThat(settingsCalls.get()).isEqualTo(2);
+            } finally {
+                factory.destroy();
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
 }

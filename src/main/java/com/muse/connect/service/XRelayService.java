@@ -327,7 +327,8 @@ public class XRelayService {
                     HttpConstants.METHOD_POST,
                     XRelayConstants.PATH_WEB_GRAPHQL_PREFIX + op.queryId() + HttpConstants.SLASH + XRelayConstants.OP_CREATE_TWEET,
                     null,
-                    payload
+                    payload,
+                    false
             );
         });
     }
@@ -349,7 +350,8 @@ public class XRelayService {
                     HttpConstants.METHOD_GET,
                     XRelayConstants.PATH_WEB_GRAPHQL_PREFIX + op.queryId() + HttpConstants.SLASH + XRelayConstants.OP_SEARCH_TIMELINE,
                     params,
-                    null
+                    null,
+                    false
             );
         });
     }
@@ -368,7 +370,8 @@ public class XRelayService {
                     HttpConstants.METHOD_GET,
                     XRelayConstants.PATH_WEB_GRAPHQL_PREFIX + op.queryId() + HttpConstants.SLASH + XRelayConstants.OP_USER_BY_SCREEN_NAME,
                     params,
-                    null
+                    null,
+                    false
             );
         });
     }
@@ -379,30 +382,42 @@ public class XRelayService {
             Function<XClientTransactionIdProvider.GraphqlOperationMeta, RelayResponse> invoker
     ) {
         ConnectorConfig cfg = profile.getConfig();
-        Optional<String> customQueryId = resolveCustomGraphqlQueryId(cfg, operationName);
-        if (customQueryId.isPresent()) {
-            return invoker.apply(new XClientTransactionIdProvider.GraphqlOperationMeta(customQueryId.get(), List.of()));
-        }
-
         String baseUrl = targetPolicy.resolveXBaseUri(profile.getAuthMode()).toString();
         int timeoutMs = httpClientFactory.resolveTimeoutMs(cfg, properties.getDefaultTimeoutMs());
 
-        XClientTransactionIdProvider.GraphqlOperationMeta initialOp = transactionIdProvider
-                .resolveGraphqlOperation(profile, baseUrl, operationName, timeoutMs, false)
-                .orElseGet(() -> new XClientTransactionIdProvider.GraphqlOperationMeta(
-                        DEFAULT_GRAPHQL_QUERY_IDS.getOrDefault(operationName, operationName),
-                        List.of()
-                ));
+        Optional<String> customQueryId = resolveCustomGraphqlQueryId(cfg, operationName);
+        XClientTransactionIdProvider.GraphqlOperationMeta initialOp;
+        if (customQueryId.isPresent()) {
+            initialOp = new XClientTransactionIdProvider.GraphqlOperationMeta(customQueryId.get(), List.of());
+        } else {
+            initialOp = transactionIdProvider
+                    .resolveGraphqlOperation(profile, baseUrl, operationName, timeoutMs, false)
+                    .orElseGet(() -> new XClientTransactionIdProvider.GraphqlOperationMeta(
+                            DEFAULT_GRAPHQL_QUERY_IDS.getOrDefault(operationName, operationName),
+                            List.of()
+                    ));
+        }
 
         RelayResponse response = invoker.apply(initialOp);
-        if (!response.success() && response.statusCode() == 404) {
+        if (!response.success() && isCookieRefreshableStatus(response.statusCode())) {
+            // 当 X 轮换 GraphQL queryId / featureSwitches 或事务签名密钥过期时，可能返回 403 或 404；
+            // 此处一次性强制刷新网页签名密钥与前端脚本中的最新 GraphQL 元数据并自动重试一次。
             Optional<XClientTransactionIdProvider.GraphqlOperationMeta> refreshed = transactionIdProvider
                     .resolveGraphqlOperation(profile, baseUrl, operationName, timeoutMs, true);
-            if (refreshed.isPresent() && !refreshed.get().queryId().equals(initialOp.queryId())) {
+            if (refreshed.isPresent()) {
                 return invoker.apply(refreshed.get());
+            }
+            Optional<String> refreshedTidProbe = transactionIdProvider
+                    .generateHeader(profile, baseUrl, HttpConstants.METHOD_POST, RouteConstants.ROOT, timeoutMs, false);
+            if (refreshedTidProbe.isPresent()) {
+                return invoker.apply(initialOp);
             }
         }
         return response;
+    }
+
+    private static boolean isCookieRefreshableStatus(int statusCode) {
+        return statusCode == 403 || statusCode == 404;
     }
 
     private Map<String, Object> mergeFeatureSwitches(Map<String, Object> base, List<String> extraSwitches) {
@@ -421,6 +436,17 @@ public class XRelayService {
             String path,
             Map<String, String> queryParams,
             Object body
+    ) {
+        return execute(profile, method, path, queryParams, body, true);
+    }
+
+    private RelayResponse execute(
+            ConnectorProfile profile,
+            String method,
+            String path,
+            Map<String, String> queryParams,
+            Object body,
+            boolean retryTidOnFailure
     ) {
         long start = System.currentTimeMillis();
         ConnectorConfig cfg = profile.getConfig();
@@ -456,9 +482,11 @@ public class XRelayService {
                     timeoutMs
             );
 
-            // 当 x-client-transaction-id 缺失或过期时，X 网页接口会返回 HTTP 404；
-            // 参考 twscrape 策略，在收到 404 时刷新事务签名密钥并重试一次。
-            if (profile.getAuthMode() == AuthMode.COOKIE_AUTH && resp.statusCode() == 404) {
+            // 当 x-client-transaction-id 缺失或签名密钥过期时，X 网页接口可能返回 HTTP 403 或 404；
+            // 在收到 403 / 404 时强制刷新事务签名密钥并重试一次。
+            if (retryTidOnFailure
+                    && profile.getAuthMode() == AuthMode.COOKIE_AUTH
+                    && isCookieRefreshableStatus(resp.statusCode())) {
                 String refreshedTid = transactionIdProvider
                         .generateHeader(profile, baseUrl, httpMethod, requestPath, timeoutMs, true)
                         .orElse(null);
@@ -795,12 +823,23 @@ public class XRelayService {
                 XTargetUris metaUris = targetPolicy.buildXRequestUris(
                         AuthMode.COOKIE_AUTH, HttpConstants.METHOD_POST, XRelayConstants.PATH_WEB_MEDIA_METADATA, null
                 );
-                String tid = resolveCookieTransactionId(profile, HttpConstants.METHOD_POST, metaUris.baseUri(), timeoutMs);
+                String metaJson = writeJson(metadataBody);
+                String tid = resolveCookieTransactionId(profile, HttpConstants.METHOD_POST, metaUris.baseUri(), timeoutMs, false);
                 Map<String, String> metaHeaders = buildHeaders(metaUris.baseUri(), profile, HttpConstants.METHOD_POST, null, tid);
                 metaResp = httpClientFactory.executePublic(
                         cfg, HttpConstants.METHOD_POST, metaUris.fullUri(), metaHeaders,
-                        writeJson(metadataBody), HttpConstants.MIME_APPLICATION_JSON, timeoutMs
+                        metaJson, HttpConstants.MIME_APPLICATION_JSON, timeoutMs
                 );
+                if (isCookieRefreshableStatus(metaResp.statusCode())) {
+                    String refreshedTid = resolveCookieTransactionId(profile, HttpConstants.METHOD_POST, metaUris.baseUri(), timeoutMs, true);
+                    if (StringUtils.hasText(refreshedTid)) {
+                        Map<String, String> retryHeaders = buildHeaders(metaUris.baseUri(), profile, HttpConstants.METHOD_POST, null, refreshedTid);
+                        metaResp = httpClientFactory.executePublic(
+                                cfg, HttpConstants.METHOD_POST, metaUris.fullUri(), retryHeaders,
+                                metaJson, HttpConstants.MIME_APPLICATION_JSON, timeoutMs
+                        );
+                    }
+                }
             } else {
                 metaResp = executeUploadHttp(
                         profile, HttpConstants.METHOD_POST, XRelayConstants.PATH_V1_MEDIA_METADATA, null,
@@ -987,11 +1026,21 @@ public class XRelayService {
             int timeoutMs
     ) throws Exception {
         XTargetUris uris = targetPolicy.buildXUploadUris(profile.getAuthMode(), method, path, queryParams);
-        String tid = resolveCookieTransactionId(profile, uris.httpMethod(), uris.baseUri(), timeoutMs);
+        String tid = resolveCookieTransactionId(profile, uris.httpMethod(), uris.baseUri(), timeoutMs, false);
         Map<String, String> headers = buildHeaders(uris.baseUri(), profile, uris.httpMethod(), queryParams, tid);
-        return httpClientFactory.executePublic(
+        OutboundHttpResponse resp = httpClientFactory.executePublic(
                 profile.getConfig(), uris.httpMethod(), uris.fullUri(), headers, body, contentType, timeoutMs
         );
+        if (profile.getAuthMode() == AuthMode.COOKIE_AUTH && isCookieRefreshableStatus(resp.statusCode())) {
+            String refreshedTid = resolveCookieTransactionId(profile, uris.httpMethod(), uris.baseUri(), timeoutMs, true);
+            if (StringUtils.hasText(refreshedTid)) {
+                Map<String, String> retryHeaders = buildHeaders(uris.baseUri(), profile, uris.httpMethod(), queryParams, refreshedTid);
+                resp = httpClientFactory.executePublic(
+                        profile.getConfig(), uris.httpMethod(), uris.fullUri(), retryHeaders, body, contentType, timeoutMs
+                );
+            }
+        }
+        return resp;
     }
 
     private OutboundHttpResponse executeUploadMultipart(
@@ -1005,19 +1054,31 @@ public class XRelayService {
             int timeoutMs
     ) throws Exception {
         XTargetUris uris = targetPolicy.buildXUploadUris(profile.getAuthMode(), HttpConstants.METHOD_POST, path, queryParams);
-        String tid = resolveCookieTransactionId(profile, HttpConstants.METHOD_POST, uris.baseUri(), timeoutMs);
+        String tid = resolveCookieTransactionId(profile, HttpConstants.METHOD_POST, uris.baseUri(), timeoutMs, false);
         Map<String, String> headers = buildHeaders(uris.baseUri(), profile, HttpConstants.METHOD_POST, queryParams, tid);
-        return httpClientFactory.executePublicMultipart(
+        OutboundHttpResponse resp = httpClientFactory.executePublicMultipart(
                 profile.getConfig(), uris.fullUri(), headers,
                 XRelayConstants.MULTIPART_FIELD_MEDIA, fileName, fileContentType, chunk, textFields, timeoutMs
         );
+        if (profile.getAuthMode() == AuthMode.COOKIE_AUTH && isCookieRefreshableStatus(resp.statusCode())) {
+            String refreshedTid = resolveCookieTransactionId(profile, HttpConstants.METHOD_POST, uris.baseUri(), timeoutMs, true);
+            if (StringUtils.hasText(refreshedTid)) {
+                Map<String, String> retryHeaders = buildHeaders(uris.baseUri(), profile, HttpConstants.METHOD_POST, queryParams, refreshedTid);
+                resp = httpClientFactory.executePublicMultipart(
+                        profile.getConfig(), uris.fullUri(), retryHeaders,
+                        XRelayConstants.MULTIPART_FIELD_MEDIA, fileName, fileContentType, chunk, textFields, timeoutMs
+                );
+            }
+        }
+        return resp;
     }
 
     private String resolveCookieTransactionId(
             ConnectorProfile profile,
             String httpMethod,
             URI baseUri,
-            int timeoutMs
+            int timeoutMs,
+            boolean forceRefresh
     ) {
         if (profile.getAuthMode() != AuthMode.COOKIE_AUTH) {
             return null;
@@ -1025,7 +1086,7 @@ public class XRelayService {
         String webBaseUrl = targetPolicy.resolveXBaseUri(AuthMode.COOKIE_AUTH).toString();
         String requestPath = StringUtils.hasText(baseUri.getPath()) ? baseUri.getPath() : RouteConstants.ROOT;
         return transactionIdProvider
-                .generateHeader(profile, webBaseUrl, httpMethod, requestPath, timeoutMs, false)
+                .generateHeader(profile, webBaseUrl, httpMethod, requestPath, timeoutMs, forceRefresh)
                 .orElse(null);
     }
 
